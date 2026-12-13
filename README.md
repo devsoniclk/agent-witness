@@ -91,7 +91,7 @@ flowchart TD
 
 ### Installation
 ```bash
-pip install agent-witness
+pip install "git+https://github.com/devsoniclk/agent-witness.git"
 ```
 
 ### Basic Attestation
