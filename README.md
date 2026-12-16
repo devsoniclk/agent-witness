@@ -283,7 +283,9 @@ Measured on Apple Silicon (M5 Air):
 - Deliberation steps use canonical deterministic byte encodings (`index:type:content:metadata:timestamp`).
 - Redacted leaves preserve original canonical leaf hashes, preventing tree drift while maintaining total payload privacy.
 - Transparency log enforces tamper-evident append-only sequence checks and Signed Tree Heads.
-- All cryptographic primitives (SHA-256, Keccak-256, HMAC-SHA256, EIP-712) implemented with zero external runtime dependencies.
+- Receipts, checkpoints, credentials, delegation grants and consensus votes are signed with Ed25519 (RFC 8032). `pubkey_hex` is the real public key, so anyone can check a signature with `verify_signature(pubkey_hex, message, signature_hex)` or `WitnessEngine.verify_receipt(receipt)` and no shared secret.
+- If the `cryptography` package is installed it is used for Ed25519, because it is constant time. Without it a pure Python implementation is used, which gives identical signatures but is not constant time. Install `cryptography` on any long-running service that holds a signing key.
+- All other primitives (SHA-256, Keccak-256, EIP-712) are implemented with zero external runtime dependencies.
 
 ---
 

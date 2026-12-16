@@ -4,7 +4,7 @@ import time
 from typing import Any, Dict, List, Optional
 from .merkle import MerkleTree, compute_leaf_hash, verify_merkle_proof
 from .models import DeliberationStep, MerkleProof, StepType, WitnessReceipt
-from .signer import AgentSigner
+from .signer import AgentSigner, verify_signature
 
 
 class WitnessEngine:
@@ -129,13 +129,18 @@ class WitnessEngine:
         return tree.generate_proof(step_index)
 
     @staticmethod
-    def verify_receipt(receipt: WitnessReceipt, signer: AgentSigner) -> bool:
+    def verify_receipt(receipt: WitnessReceipt, signer: Optional[AgentSigner] = None) -> bool:
         """
         Verifies the internal consistency and cryptographic signature of a WitnessReceipt.
+
+        Without ``signer`` the signature is checked against ``receipt.agent_pubkey``.
+        With ``signer`` the receipt must also have been signed by that key.
         """
         # 1. Verify signature on root
-        payload = f"{receipt.agent_id}:{receipt.model_id}:{receipt.system_prompt_hash}:{receipt.merkle_root}:{receipt.step_count}"
-        if not signer.verify(payload.encode("utf-8"), receipt.signature):
+        payload = f"{receipt.agent_id}:{receipt.model_id}:{receipt.system_prompt_hash}:{receipt.merkle_root}:{receipt.step_count}".encode("utf-8")
+        if signer is not None and signer.pubkey_hex != receipt.agent_pubkey:
+            return False
+        if not verify_signature(receipt.agent_pubkey, payload, receipt.signature):
             return False
 
         # 2. Reconstruct Merkle Tree from steps

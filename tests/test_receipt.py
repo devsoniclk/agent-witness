@@ -21,7 +21,7 @@ def test_witness_engine_lifecycle():
     assert receipt.agent_id == "agent-trader-01"
     assert receipt.step_count == 3
     assert len(receipt.merkle_root) == 64
-    assert len(receipt.signature) == 64
+    assert len(receipt.signature) == 128
 
     # Verify receipt authenticity
     assert WitnessEngine.verify_receipt(receipt, signer)

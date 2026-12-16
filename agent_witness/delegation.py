@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Set
 
 from .models import StepType, WitnessReceipt
-from .signer import AgentSigner
+from .signer import AgentSigner, verify_signature
 
 
 @dataclass
@@ -105,7 +105,7 @@ class DelegationDAGVerifier:
         digest = grant.canonical_digest().encode("utf-8")
         if parent_signer:
             return parent_signer.verify(digest, grant.parent_signature)
-        return bool(grant.parent_signature and len(grant.parent_signature) == 64)
+        return verify_signature(grant.parent_pubkey, digest, grant.parent_signature)
 
     @classmethod
     def verify_lineage(

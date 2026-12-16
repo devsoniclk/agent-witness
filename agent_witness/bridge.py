@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from .merkle import MerkleTree, compute_leaf_hash, verify_merkle_proof
 from .models import DeliberationStep, StepType, WitnessReceipt
 from .receipt import WitnessEngine
-from .signer import AgentSigner
+from .signer import AgentSigner, verify_signature
 
 # Optional integration imports
 try:
@@ -589,8 +589,7 @@ class AgentLifecycleBridge:
 
             if wr_sig and wr_merkle:
                 payload = f"{wr_agent}:{wr_model}:{wr_prompt_hash}:{wr_merkle}:{wr_steps}".encode("utf-8")
-                # Check signature presence and format
-                sig_valid = bool(len(wr_sig) >= 32)
+                sig_valid = verify_signature(witness_data.get("agent_pubkey", ""), payload, wr_sig)
                 if not sig_valid:
                     violations.append("WitnessReceipt cryptographic signature is invalid or empty")
             if wr_merkle != merkle_root:

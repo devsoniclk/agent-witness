@@ -30,7 +30,7 @@ def test_create_and_verify_grant():
     assert grant.parent_pubkey == parent_signer.pubkey_hex
     assert "web_search" in grant.scope
     assert grant.max_budget_usd == 50.0
-    assert len(grant.parent_signature) == 64
+    assert len(grant.parent_signature) == 128
 
     # Verification passes
     assert DelegationDAGVerifier.verify_grant_signature(grant, parent_signer)

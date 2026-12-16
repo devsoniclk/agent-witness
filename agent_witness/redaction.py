@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .merkle import MerkleTree, compute_leaf_hash
 from .models import DeliberationStep, StepType, WitnessReceipt
-from .signer import AgentSigner
+from .signer import AgentSigner, verify_signature
 
 
 @dataclass
@@ -193,7 +193,9 @@ class RedactionEngine:
             payload = f"{d.get('agent_id')}:{d.get('model_id')}:{d.get('system_prompt_hash')}:{d.get('merkle_root')}:{d.get('step_count')}"
             if not signer.verify(payload.encode("utf-8"), sig):
                 return False, "Agent signature verification failed for Merkle root"
-        elif len(sig) < 32:
-            return False, "Invalid signature format in receipt"
+        else:
+            payload = f"{d.get('agent_id')}:{d.get('model_id')}:{d.get('system_prompt_hash')}:{d.get('merkle_root')}:{d.get('step_count')}"
+            if not verify_signature(d.get("agent_pubkey", ""), payload.encode("utf-8"), sig):
+                return False, "Agent signature does not verify against the receipt's public key"
 
         return True, "Selective disclosure receipt verified: Merkle root and signature valid"
