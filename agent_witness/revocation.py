@@ -160,16 +160,8 @@ class RevocationRegistry:
             return hashlib.sha256(b"EMPTY_REVOCATION_REGISTRY").hexdigest()
         sorted_keys = sorted(self._entries.keys())
         current = [bytes.fromhex(self._entries[k].canonical_digest()) for k in sorted_keys]
-        from .merkle import compute_parent_hash
-        while len(current) > 1:
-            next_level = []
-            for i in range(0, len(current), 2):
-                left = current[i]
-                right = current[i + 1] if i + 1 < len(current) else current[i]
-                parent = compute_parent_hash(left, right)
-                next_level.append(parent)
-            current = next_level
-        return current[0].hex()
+        from .merkle import build_levels
+        return build_levels(current)[-1][0].hex()
 
     def attest_non_revocation(self, target_identifier: str) -> NonRevocationAttestation:
         """Issues a signed non-revocation attestation proving the target is active."""
