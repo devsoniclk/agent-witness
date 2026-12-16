@@ -94,8 +94,10 @@ def verify_consensus_receipt(
     Verifies multi-agent consensus receipt:
     1. Validates that threshold requirement is mathematically satisfiable.
     2. Verifies cryptographic signatures for each attestation where signer/key is available.
-    3. Counts valid 'APPROVE' verdicts.
-    4. Returns overall validity and granular report.
+    3. Counts valid 'APPROVE' verdicts, at most one per agent_id and per agent_pubkey;
+       an agent that attested conflicting verdicts contributes no approval.
+    4. Returns overall validity and granular report. Approvals from agents with no
+       entry in ``signers`` are counted but listed under ``unverified_approvals``.
     """
     signers = signers or {}
     total = len(receipt.attestations)
@@ -104,9 +106,25 @@ def verify_consensus_receipt(
     signature_failures = []
     attestation_reports = []
 
+    # Each agent (and each signing key) may contribute at most one approval.
+    # An agent that signed conflicting verdicts contributes none.
+    verdicts_by_agent: Dict[str, Set[str]] = {}
+    for att in receipt.attestations:
+        verdicts_by_agent.setdefault(att.agent_id, set()).add(att.verdict)
+    conflicting_agents = sorted(a for a, v in verdicts_by_agent.items() if len(v) > 1)
+    duplicate_agents: List[str] = []
+    seen_agents: Set[str] = set()
+    counted_agents: Set[str] = set()
+    counted_pubkeys: Set[str] = set()
+    unverified_approvals: List[str] = []
+
     for att in receipt.attestations:
         payload = f"{receipt.merkle_root}:{att.agent_id}:{att.role}:{att.verdict}:{att.model_id}:{int(att.timestamp)}".encode("utf-8")
         sig_valid = True
+
+        if att.agent_id in seen_agents and att.agent_id not in duplicate_agents:
+            duplicate_agents.append(att.agent_id)
+        seen_agents.add(att.agent_id)
 
         if att.agent_id in signers:
             signer = signers[att.agent_id]
@@ -114,8 +132,20 @@ def verify_consensus_receipt(
             if not sig_valid:
                 signature_failures.append(att.agent_id)
 
+        counted = False
         if att.verdict == "APPROVE" and sig_valid:
-            approved += 1
+            if (
+                att.agent_id not in conflicting_agents
+                and att.agent_id not in counted_agents
+                and att.agent_pubkey not in counted_pubkeys
+            ):
+                approved += 1
+                counted = True
+                counted_agents.add(att.agent_id)
+                if att.agent_pubkey:
+                    counted_pubkeys.add(att.agent_pubkey)
+                if att.agent_id not in signers:
+                    unverified_approvals.append(att.agent_id)
         elif att.verdict == "REJECT":
             rejected += 1
 
@@ -125,6 +155,7 @@ def verify_consensus_receipt(
             "model_id": att.model_id,
             "verdict": att.verdict,
             "signature_valid": sig_valid,
+            "counted_toward_threshold": counted,
             "comments": att.comments,
         })
 
@@ -139,6 +170,9 @@ def verify_consensus_receipt(
         "rejected_count": rejected,
         "consensus_reached": is_satisfied,
         "signature_failures": signature_failures,
+        "duplicate_agents": duplicate_agents,
+        "conflicting_agents": conflicting_agents,
+        "unverified_approvals": unverified_approvals,
         "attestations": attestation_reports,
     }
 

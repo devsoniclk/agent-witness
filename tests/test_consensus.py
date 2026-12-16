@@ -123,3 +123,50 @@ def test_multi_agent_consensus_tampered_signature():
     is_valid, report = verify_consensus_receipt(rec, signers={"agent-1": signer_tamper})
     assert is_valid is False
     assert "agent-1" in report["signature_failures"]
+
+
+def test_duplicate_attestations_from_one_agent_do_not_meet_threshold():
+    signer = AgentSigner()
+    engine = MultiAgentConsensusEngine("traj-dup", "ab" * 32, 3, threshold=3)
+    for _ in range(3):
+        engine.add_attestation(signer, "solo-agent", "m", "AUDITOR", "APPROVE")
+
+    ok, report = verify_consensus_receipt(engine.finalize(), {"solo-agent": signer})
+    assert ok is False
+    assert report["approved_count"] == 1
+    assert report["duplicate_agents"] == ["solo-agent"]
+
+
+def test_one_key_under_several_agent_ids_counts_once():
+    shared = AgentSigner()
+    engine = MultiAgentConsensusEngine("traj-sybil", "cd" * 32, 3, threshold=2)
+    engine.add_attestation(shared, "agent-a", "m", "AUDITOR", "APPROVE")
+    engine.add_attestation(shared, "agent-b", "m", "AUDITOR", "APPROVE")
+
+    ok, report = verify_consensus_receipt(engine.finalize(), {"agent-a": shared, "agent-b": shared})
+    assert ok is False
+    assert report["approved_count"] == 1
+
+
+def test_conflicting_verdicts_from_one_agent_are_not_counted():
+    s1, s2 = AgentSigner(), AgentSigner()
+    engine = MultiAgentConsensusEngine("traj-eq", "ef" * 32, 3, threshold=2)
+    engine.add_attestation(s1, "flip-flop", "m", "AUDITOR", "APPROVE")
+    engine.add_attestation(s1, "flip-flop", "m", "AUDITOR", "REJECT")
+    engine.add_attestation(s2, "honest", "m", "RISK", "APPROVE")
+
+    ok, report = verify_consensus_receipt(engine.finalize(), {"flip-flop": s1, "honest": s2})
+    assert ok is False
+    assert report["approved_count"] == 1
+    assert report["conflicting_agents"] == ["flip-flop"]
+
+
+def test_unverified_approvals_are_reported():
+    s1, s2 = AgentSigner(), AgentSigner()
+    engine = MultiAgentConsensusEngine("traj-unv", "12" * 32, 3, threshold=2)
+    engine.add_attestation(s1, "known", "m", "AUDITOR", "APPROVE")
+    engine.add_attestation(s2, "unknown", "m", "RISK", "APPROVE")
+
+    ok, report = verify_consensus_receipt(engine.finalize(), {"known": s1})
+    assert ok is True
+    assert report["unverified_approvals"] == ["unknown"]
