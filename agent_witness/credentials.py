@@ -9,12 +9,12 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .models import WitnessReceipt
-from .signer import AgentSigner
+from .signer import AgentSigner, verify_signature
 
 
 def pubkey_to_did_key(pubkey_hex: str) -> str:
     """Converts a 32-byte (or 64-char hex) public key into a W3C did:key string with multicodec prefix."""
-    # Prefix 0xed01 for Ed25519-like key representation in multicodec
+    # Prefix 0xed01 is the multicodec code for an Ed25519 public key
     raw_bytes = bytes.fromhex(pubkey_hex[:64])
     multicodec = b"\xed\x01" + raw_bytes
     b58_like = base64.urlsafe_b64encode(multicodec).decode("utf-8").rstrip("=")
@@ -57,7 +57,7 @@ class CredentialProof:
     created: str
     verification_method: str  # issuer DID
     proof_purpose: str  # "assertionMethod"
-    proof_value: str  # HMAC-SHA256 hex signature over canonical subject digest
+    proof_value: str  # Ed25519 hex signature over canonical subject digest
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -260,12 +260,8 @@ class AgentCredentialEngine:
         raw_digest = bytes.fromhex(credential.canonical_digest())
         try:
             issuer_pubkey = did_key_to_pubkey(credential.issuer)
-            if self.issuer_signer and self.issuer_signer.pubkey_hex == issuer_pubkey:
-                if not self.issuer_signer.verify(raw_digest, credential.proof.proof_value):
-                    errors.append("Issuer signature does not verify with local authority key")
-            else:
-                if len(credential.proof.proof_value) != 64:
-                    errors.append("Invalid signature length in credential proof")
+            if not verify_signature(issuer_pubkey, raw_digest, credential.proof.proof_value):
+                errors.append("Issuer signature does not verify against the issuer's did:key")
         except Exception as e:
             errors.append(f"Cryptographic signature check failed: {e}")
 

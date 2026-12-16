@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .merkle import MerkleTree, compute_leaf_hash, compute_parent_hash, verify_merkle_proof
 from .models import MerkleProof, WitnessReceipt
-from .signer import AgentSigner
+from .signer import AgentSigner, verify_signature
 
 
 @dataclass
@@ -152,4 +152,4 @@ class RollupBatchAggregator:
         canonical_bytes = batch.to_canonical_bytes()
         if signer is not None:
             return signer.verify(canonical_bytes, batch.batch_signature)
-        return bool(batch.batch_signature and len(batch.batch_signature) >= 32 and batch.aggregated_signer_pubkey)
+        return verify_signature(batch.aggregated_signer_pubkey, canonical_bytes, batch.batch_signature)

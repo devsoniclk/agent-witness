@@ -15,7 +15,7 @@ from .models import (
     StepType,
     WitnessReceipt,
 )
-from .signer import AgentSigner
+from .signer import AgentSigner, verify_signature
 
 
 @dataclass
@@ -254,36 +254,23 @@ def verify_trajectory_integrity(
     payload = f"{rec.agent_id}:{rec.model_id}:{rec.system_prompt_hash}:{rec.merkle_root}:{rec.step_count}".encode("utf-8")
     if signer:
         sig_ok = signer.verify(payload, rec.signature)
-        if sig_ok:
-            checks.append(AuditCheck(
-                name="SIGNATURE_AUTHENTICITY",
-                status="PASS",
-                details=f"Signature verified successfully against agent pubkey ({rec.agent_pubkey[:16]}...).",
-                metadata={"agent_pubkey": rec.agent_pubkey},
-            ))
-        else:
-            failed_count += 1
-            checks.append(AuditCheck(
-                name="SIGNATURE_AUTHENTICITY",
-                status="FAIL",
-                details="Cryptographic signature verification failed for attestation payload.",
-                metadata={"signature": rec.signature},
-            ))
     else:
-        if len(rec.signature) >= 32:
-            checks.append(AuditCheck(
-                name="SIGNATURE_AUTHENTICITY",
-                status="PASS",
-                details=f"Signature format confirmed ({len(rec.signature)} chars hex). Public key: {rec.agent_pubkey[:16]}...",
-                metadata={"agent_pubkey": rec.agent_pubkey, "unverified_key": True},
-            ))
-        else:
-            failed_count += 1
-            checks.append(AuditCheck(
-                name="SIGNATURE_AUTHENTICITY",
-                status="FAIL",
-                details="Empty or invalid signature hex string.",
-            ))
+        sig_ok = verify_signature(rec.agent_pubkey, payload, rec.signature)
+    if sig_ok:
+        checks.append(AuditCheck(
+            name="SIGNATURE_AUTHENTICITY",
+            status="PASS",
+            details=f"Signature verified successfully against agent pubkey ({rec.agent_pubkey[:16]}...).",
+            metadata={"agent_pubkey": rec.agent_pubkey},
+        ))
+    else:
+        failed_count += 1
+        checks.append(AuditCheck(
+            name="SIGNATURE_AUTHENTICITY",
+            status="FAIL",
+            details="Cryptographic signature verification failed for attestation payload.",
+            metadata={"signature": rec.signature},
+        ))
 
     # 7. System Prompt Hash Invariant
     if expected_prompt_hash is not None:

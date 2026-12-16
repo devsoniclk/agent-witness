@@ -9,7 +9,7 @@ from enum import Enum
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .models import AgentAttestation, ConsensusReceipt, WitnessReceipt
-from .signer import AgentSigner
+from .signer import AgentSigner, verify_signature
 
 
 class MultiAgentConsensusEngine:
@@ -127,10 +127,11 @@ def verify_consensus_receipt(
         seen_agents.add(att.agent_id)
 
         if att.agent_id in signers:
-            signer = signers[att.agent_id]
-            sig_valid = signer.verify(payload, att.signature)
-            if not sig_valid:
-                signature_failures.append(att.agent_id)
+            sig_valid = signers[att.agent_id].verify(payload, att.signature)
+        else:
+            sig_valid = verify_signature(att.agent_pubkey, payload, att.signature)
+        if not sig_valid:
+            signature_failures.append(att.agent_id)
 
         counted = False
         if att.verdict == "APPROVE" and sig_valid:
@@ -351,22 +352,27 @@ class EquivocationDetector:
             vt_val = v.vote_type.value if isinstance(v.vote_type, BFTVoteType) else str(v.vote_type)
             key = (v.agent_id, v.round, vt_val)
 
-            # Check signature integrity
+            # Check signature integrity. A vote with no signature and no known
+            # signer has nothing to check here; it is still audited for equivocation.
             if v.agent_id in signers:
-                signer = signers[v.agent_id]
-                if not signer.verify(v.get_signing_payload(), v.signature):
-                    ev = ByzantineFaultEvidence(
-                        evidence_id=f"ev-sig-{uuid.uuid4().hex[:8]}",
-                        fault_type=ByzantineFaultType.INVALID_SIGNATURE,
-                        agent_id=v.agent_id,
-                        agent_pubkey=v.agent_pubkey,
-                        round=v.round,
-                        vote_a=v.to_dict(),
-                        vote_b=None,
-                        details=f"Signature verification failed for validator {v.agent_id}",
-                    )
-                    evidence_list.append(ev)
-                    continue
+                sig_ok = signers[v.agent_id].verify(v.get_signing_payload(), v.signature)
+            elif v.signature:
+                sig_ok = verify_signature(v.agent_pubkey, v.get_signing_payload(), v.signature)
+            else:
+                sig_ok = True
+            if not sig_ok:
+                ev = ByzantineFaultEvidence(
+                    evidence_id=f"ev-sig-{uuid.uuid4().hex[:8]}",
+                    fault_type=ByzantineFaultType.INVALID_SIGNATURE,
+                    agent_id=v.agent_id,
+                    agent_pubkey=v.agent_pubkey,
+                    round=v.round,
+                    vote_a=v.to_dict(),
+                    vote_b=None,
+                    details=f"Signature verification failed for validator {v.agent_id}",
+                )
+                evidence_list.append(ev)
+                continue
 
             if key in seen:
                 prev = seen[key]
@@ -623,10 +629,12 @@ def verify_bft_certificate(
             continue
 
         if vote.agent_id in signers:
-            signer = signers[vote.agent_id]
-            if not signer.verify(vote.get_signing_payload(), vote.signature):
-                sig_failures.append(vote.agent_id)
-                continue
+            sig_ok = signers[vote.agent_id].verify(vote.get_signing_payload(), vote.signature)
+        else:
+            sig_ok = verify_signature(vote.agent_pubkey, vote.get_signing_payload(), vote.signature)
+        if not sig_ok:
+            sig_failures.append(vote.agent_id)
+            continue
 
         if vote.verdict == "APPROVE" and vote.merkle_root == cert.merkle_root:
             valid_precommit_weight += vote.weight
