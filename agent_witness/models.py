@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import enum
+import json
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional
@@ -23,9 +24,21 @@ class DeliberationStep:
     timestamp: float = field(default_factory=time.time)
 
     def to_canonical_bytes(self) -> bytes:
-        """Returns deterministic UTF-8 bytes for cryptographic leaf hashing."""
-        meta_str = ";".join(f"{k}={v}" for k, v in sorted(self.metadata.items()))
-        canonical = f"{self.index}:{self.step_type.value}:{self.content}:{meta_str}:{int(self.timestamp * 1000)}"
+        """Returns deterministic UTF-8 bytes for cryptographic leaf hashing.
+
+        The step is encoded as a JSON array with sorted keys, so a ':', ';' or
+        '=' inside the content or metadata cannot be mistaken for a field
+        boundary. With the old 'a:b:c' joining, different steps could produce
+        the same bytes and so the same leaf hash.
+        """
+        canonical = json.dumps(
+            ["agent-witness/step/v2", self.index, self.step_type.value, self.content,
+             self.metadata, int(self.timestamp * 1000)],
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            default=str,
+        )
         return canonical.encode("utf-8")
 
 

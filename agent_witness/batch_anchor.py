@@ -6,7 +6,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
-from .merkle import compute_parent_hash
+from .merkle import audit_path_from_levels, build_levels, compute_parent_hash
 from .models import WitnessReceipt
 from .signer import AgentSigner
 
@@ -93,18 +93,7 @@ class BatchAnchorEngine:
             raise ValueError("Cannot build batch from empty receipt collection")
 
         leaves = [self._compute_receipt_leaf(r) for r in self.receipts]
-        levels: List[List[bytes]] = [leaves]
-        current = list(leaves)
-
-        while len(current) > 1:
-            next_level: List[bytes] = []
-            for i in range(0, len(current), 2):
-                left = current[i]
-                right = current[i + 1] if i + 1 < len(current) else current[i]
-                parent = compute_parent_hash(left, right)
-                next_level.append(parent)
-            current = next_level
-            levels.append(current)
+        levels = build_levels(leaves)
 
         epoch_root = levels[-1][0].hex()
 
@@ -125,17 +114,7 @@ class BatchAnchorEngine:
         # Generate inclusion proofs for every receipt
         proofs: List[BatchInclusionProof] = []
         for i, r in enumerate(self.receipts):
-            audit_path: List[Dict[str, str]] = []
-            idx = i
-            for level in levels[:-1]:
-                is_right = (idx % 2 == 1)
-                sibling_idx = idx - 1 if is_right else idx + 1
-                if sibling_idx < len(level):
-                    direction = "left" if is_right else "right"
-                    audit_path.append({"direction": direction, "hash": level[sibling_idx].hex()})
-                else:
-                    audit_path.append({"direction": "right", "hash": level[idx].hex()})
-                idx //= 2
+            audit_path = audit_path_from_levels(levels, i)
 
             proofs.append(
                 BatchInclusionProof(

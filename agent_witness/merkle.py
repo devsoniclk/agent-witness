@@ -27,6 +27,40 @@ def compute_parent_hash(left: bytes, right: bytes) -> bytes:
     return h.digest()
 
 
+def build_levels(leaves: List[bytes]) -> List[List[bytes]]:
+    """Builds every level of an RFC 6962 tree from its leaf hashes.
+
+    A node without a sibling moves up unchanged instead of being paired with
+    itself. Pairing it with itself would give [a, b, c] and [a, b, c, c] the
+    same root, so a verifier could not tell a duplicated step from a real one.
+    The result matches RFC 6962 section 2.1 for any number of leaves.
+    """
+    current = list(leaves)
+    levels = [current]
+    while len(current) > 1:
+        next_level: List[bytes] = []
+        for i in range(0, len(current) - 1, 2):
+            next_level.append(compute_parent_hash(current[i], current[i + 1]))
+        if len(current) % 2 == 1:
+            next_level.append(current[-1])
+        current = next_level
+        levels.append(current)
+    return levels
+
+
+def audit_path_from_levels(levels: List[List[bytes]], leaf_index: int) -> List[Dict[str, str]]:
+    """Returns the audit path for a leaf in levels built by build_levels."""
+    audit_path: List[Dict[str, str]] = []
+    idx = leaf_index
+    for level in levels[:-1]:
+        is_right = idx % 2 == 1
+        sibling_idx = idx - 1 if is_right else idx + 1
+        if sibling_idx < len(level):
+            audit_path.append({"direction": "left" if is_right else "right", "hash": level[sibling_idx].hex()})
+        idx //= 2
+    return audit_path
+
+
 class MerkleTree:
     """
     Incremental cryptographic Merkle Tree for agent deliberation steps.
@@ -44,19 +78,7 @@ class MerkleTree:
             self.levels = [[self.root]]
             return
 
-        current = list(self.leaves)
-        self.levels = [current]
-
-        while len(current) > 1:
-            next_level: List[bytes] = []
-            for i in range(0, len(current), 2):
-                left = current[i]
-                right = current[i + 1] if i + 1 < len(current) else current[i]
-                parent = compute_parent_hash(left, right)
-                next_level.append(parent)
-            current = next_level
-            self.levels.append(current)
-
+        self.levels = build_levels(self.leaves)
         self.root = self.levels[-1][0]
 
     @property
@@ -72,18 +94,7 @@ class MerkleTree:
         if leaf_index < 0 or leaf_index >= len(self.leaves):
             raise IndexError("Leaf index out of bounds")
 
-        audit_path: List[Dict[str, str]] = []
-        idx = leaf_index
-
-        for level in self.levels[:-1]:
-            is_right = (idx % 2 == 1)
-            sibling_idx = idx - 1 if is_right else idx + 1
-            if sibling_idx < len(level):
-                direction = "left" if is_right else "right"
-                audit_path.append({"direction": direction, "hash": level[sibling_idx].hex()})
-            else:
-                audit_path.append({"direction": "right", "hash": level[idx].hex()})
-            idx //= 2
+        audit_path = audit_path_from_levels(self.levels, leaf_index)
 
         return MerkleProof(
             leaf_index=leaf_index,
