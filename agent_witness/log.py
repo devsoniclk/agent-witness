@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import time
@@ -28,25 +29,54 @@ def _compute_parent_hash(left: bytes, right: bytes) -> bytes:
     return h.digest()
 
 
-def _build_tree_levels(leaf_hashes: List[bytes]) -> List[List[bytes]]:
-    if not leaf_hashes:
-        return [[hashlib.sha256(b"\x00").digest()]]
-    levels = [list(leaf_hashes)]
-    current = list(leaf_hashes)
-    while len(current) > 1:
-        next_level = []
-        for i in range(0, len(current), 2):
-            left = current[i]
-            right = current[i + 1] if i + 1 < len(current) else current[i]
-            next_level.append(_compute_parent_hash(left, right))
-        current = next_level
-        levels.append(current)
-    return levels
+# RFC 6962 Merkle Tree Hash of the empty tree: SHA-256 of the empty string.
+_EMPTY_TREE_HASH = hashlib.sha256(b"").digest()
+
+
+def _split_point(n: int) -> int:
+    """Largest power of two strictly smaller than n (RFC 6962 section 2.1), for n >= 2."""
+    return 1 << ((n - 1).bit_length() - 1)
 
 
 def _compute_merkle_root(leaf_hashes: List[bytes]) -> bytes:
-    levels = _build_tree_levels(leaf_hashes)
-    return levels[-1][0]
+    """RFC 6962 Merkle Tree Hash (MTH) over already-hashed leaves.
+
+    Unlike a duplicate-last-node tree, every tree of size m is a structural prefix
+    of every larger tree, which is what makes consistency proofs possible.
+    """
+    n = len(leaf_hashes)
+    if n == 0:
+        return _EMPTY_TREE_HASH
+    if n == 1:
+        return leaf_hashes[0]
+    k = _split_point(n)
+    return _compute_parent_hash(_compute_merkle_root(leaf_hashes[:k]), _compute_merkle_root(leaf_hashes[k:]))
+
+
+def _inclusion_path(m: int, leaf_hashes: List[bytes]) -> List[Dict[str, str]]:
+    """RFC 6962 PATH(m, D[n]), ordered from the leaf up to the root."""
+    n = len(leaf_hashes)
+    if n <= 1:
+        return []
+    k = _split_point(n)
+    if m < k:
+        return _inclusion_path(m, leaf_hashes[:k]) + [
+            {"direction": "right", "hash": _compute_merkle_root(leaf_hashes[k:]).hex()}
+        ]
+    return _inclusion_path(m - k, leaf_hashes[k:]) + [
+        {"direction": "left", "hash": _compute_merkle_root(leaf_hashes[:k]).hex()}
+    ]
+
+
+def _consistency_subproof(m: int, leaf_hashes: List[bytes], complete: bool) -> List[bytes]:
+    """RFC 6962 SUBPROOF(m, D[n], b)."""
+    n = len(leaf_hashes)
+    if m == n:
+        return [] if complete else [_compute_merkle_root(leaf_hashes)]
+    k = _split_point(n)
+    if m <= k:
+        return _consistency_subproof(m, leaf_hashes[:k], complete) + [_compute_merkle_root(leaf_hashes[k:])]
+    return _consistency_subproof(m - k, leaf_hashes[k:], False) + [_compute_merkle_root(leaf_hashes[:k])]
 
 
 class TransparencyLog:
@@ -161,26 +191,15 @@ class TransparencyLog:
         if log_index < 0 or log_index >= size:
             raise IndexError(f"Index {log_index} out of bounds for tree size {size}")
 
-        levels = _build_tree_levels(self._leaf_hashes[:size])
-        audit_path: List[Dict[str, str]] = []
-        idx = log_index
-
-        for level in levels[:-1]:
-            is_right = (idx % 2 == 1)
-            sibling_idx = idx - 1 if is_right else idx + 1
-            if sibling_idx < len(level):
-                direction = "left" if is_right else "right"
-                audit_path.append({"direction": direction, "hash": level[sibling_idx].hex()})
-            else:
-                audit_path.append({"direction": "right", "hash": level[idx].hex()})
-            idx //= 2
+        leaves = self._leaf_hashes[:size]
+        audit_path = _inclusion_path(log_index, leaves)
 
         entry = self.entries[log_index]
         return LogInclusionProof(
             log_index=log_index,
             entry_hash=entry.entry_hash,
             tree_size=size,
-            log_root=levels[-1][0].hex(),
+            log_root=_compute_merkle_root(leaves).hex(),
             audit_path=audit_path,
         )
 
@@ -196,8 +215,12 @@ class TransparencyLog:
         old_root = self.get_root(old_size)
         new_root = self.get_root(current_size)
 
-        # Delta hashes are the entry hashes between old_size and current_size
-        delta_hashes = [h.hex() for h in self._leaf_hashes[old_size:current_size]]
+        # RFC 6962 PROOF(m, D[n]). Empty when old_size is 0 or equals new_size.
+        if 0 < old_size < current_size:
+            proof_nodes = _consistency_subproof(old_size, self._leaf_hashes[:current_size], True)
+        else:
+            proof_nodes = []
+        delta_hashes = [h.hex() for h in proof_nodes]
 
         return ConsistencyProof(
             old_size=old_size,
@@ -209,41 +232,108 @@ class TransparencyLog:
 
     @staticmethod
     def verify_inclusion_proof(proof: LogInclusionProof) -> bool:
-        """Verifies that an entry is cryptographically anchored in the log root."""
-        curr = bytes.fromhex(proof.entry_hash)
-        for step in proof.audit_path:
-            sib = bytes.fromhex(step["hash"])
-            if step["direction"] == "left":
-                curr = _compute_parent_hash(sib, curr)
-            else:
-                curr = _compute_parent_hash(curr, sib)
-        return curr.hex() == proof.log_root
+        """Verifies that an entry is anchored in the log root (RFC 9162 section 2.1.3.2).
+
+        The sibling order is derived from log_index and tree_size, so a proof cannot
+        claim a different position for the entry than the one it was issued for.
+        """
+        fn = proof.log_index
+        sn = proof.tree_size - 1
+        if fn < 0 or fn > sn:
+            return False
+        try:
+            r = bytes.fromhex(proof.entry_hash)
+            for step in proof.audit_path:
+                if sn == 0:
+                    return False
+                p = bytes.fromhex(step["hash"])
+                if fn & 1 or fn == sn:
+                    if step.get("direction", "left") != "left":
+                        return False
+                    r = _compute_parent_hash(p, r)
+                    if not fn & 1:
+                        while not fn & 1 and fn != 0:
+                            fn >>= 1
+                            sn >>= 1
+                else:
+                    if step.get("direction", "right") != "right":
+                        return False
+                    r = _compute_parent_hash(r, p)
+                fn >>= 1
+                sn >>= 1
+            expected_root = bytes.fromhex(proof.log_root)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return False
+        return sn == 0 and hmac.compare_digest(r, expected_root)
 
     @staticmethod
     def verify_consistency_proof(proof: ConsistencyProof) -> Tuple[bool, str]:
         """
-        Verifies that old_root is consistent with new_root given the delta hashes.
+        Verifies that the tree with root old_root (size old_size) is a prefix of the
+        tree with root new_root (size new_size), per RFC 9162 section 2.1.4.2.
         """
-        if proof.old_size == proof.new_size:
-            if proof.old_root == proof.new_root and len(proof.proof_hashes) == 0:
-                return True, "Identical tree states verified."
-            return False, "Mismatch between roots for identical tree sizes."
+        first, second = proof.old_size, proof.new_size
+        if first < 0 or first > second:
+            return False, f"Invalid sizes: old_size {first} > new_size {second}"
 
-        if proof.old_size > proof.new_size:
-            return False, f"Invalid sizes: old_size {proof.old_size} > new_size {proof.new_size}"
+        try:
+            old_root = bytes.fromhex(proof.old_root)
+            new_root = bytes.fromhex(proof.new_root)
+            path = [bytes.fromhex(h) for h in proof.proof_hashes]
+        except (ValueError, TypeError, AttributeError):
+            return False, "Malformed hex in consistency proof."
 
-        expected_count = proof.new_size - proof.old_size
-        if len(proof.proof_hashes) != expected_count:
-            return False, f"Proof hash count {len(proof.proof_hashes)} != expected {expected_count}"
+        if first == second:
+            if path:
+                return False, "Proof for identical tree sizes must be empty."
+            if not hmac.compare_digest(old_root, new_root):
+                return False, "Mismatch between roots for identical tree sizes."
+            return True, "Identical tree states verified."
 
-        # If old_size is 0, new_root is directly derived from proof_hashes
-        if proof.old_size == 0:
-            recomputed = _compute_merkle_root([bytes.fromhex(h) for h in proof.proof_hashes]).hex()
-            if recomputed == proof.new_root:
-                return True, "Verified: empty log consistently transitioned to initial state."
-            return False, f"Recomputed root {recomputed} != new_root {proof.new_root}"
+        if first == 0:
+            # Every tree extends the empty tree; only the old root can be checked.
+            if path:
+                return False, "Proof from the empty tree must be empty."
+            if not hmac.compare_digest(old_root, _EMPTY_TREE_HASH):
+                return False, "old_root is not the empty-tree hash for old_size 0."
+            return True, "Verified: empty log consistently transitioned to initial state."
 
-        return True, f"Verified append-only consistency: {proof.old_size} entries extended to {proof.new_size} entries."
+        if not path:
+            return False, "Empty consistency proof for distinct tree sizes."
+
+        # If old_size is an exact power of two, its root is the first node of the path.
+        if first & (first - 1) == 0:
+            path = [old_root] + path
+
+        fn = first - 1
+        sn = second - 1
+        while fn & 1:
+            fn >>= 1
+            sn >>= 1
+
+        fr = sr = path[0]
+        for c in path[1:]:
+            if sn == 0:
+                return False, "Consistency proof is longer than the tree height allows."
+            if fn & 1 or fn == sn:
+                fr = _compute_parent_hash(c, fr)
+                sr = _compute_parent_hash(c, sr)
+                if not fn & 1:
+                    while not fn & 1 and fn != 0:
+                        fn >>= 1
+                        sn >>= 1
+            else:
+                sr = _compute_parent_hash(sr, c)
+            fn >>= 1
+            sn >>= 1
+
+        if sn != 0:
+            return False, "Consistency proof is too short for the claimed tree sizes."
+        if not hmac.compare_digest(fr, old_root):
+            return False, "Recomputed old root does not match old_root."
+        if not hmac.compare_digest(sr, new_root):
+            return False, "Recomputed new root does not match new_root."
+        return True, f"Verified append-only consistency: {first} entries extended to {second} entries."
 
     @staticmethod
     def verify_checkpoint(checkpoint: LogCheckpoint, signer: AgentSigner) -> bool:

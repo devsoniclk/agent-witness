@@ -70,7 +70,8 @@ def test_transparency_log_consistency_proof():
     proof = log.get_consistency_proof(old_size=3, new_size=8)
     assert proof.old_size == 3
     assert proof.new_size == 8
-    assert len(proof.proof_hashes) == 5
+    # RFC 6962 PROOF(3, D[8]) = [leaf2, leaf3, MTH(D[0:2]), MTH(D[4:8])]
+    assert len(proof.proof_hashes) == 4
 
     valid, reason = TransparencyLog.verify_consistency_proof(proof)
     assert valid is True
@@ -115,3 +116,89 @@ def test_transparency_log_disk_persistence():
         assert log2.tree_size == 2
         assert log2.get_root() == root1
         assert log2.entries[0].receipt_id == f"agent-p1:{r1.merkle_root[:16]}"
+
+
+def _log_with(n: int) -> TransparencyLog:
+    log = TransparencyLog()
+    for i in range(n):
+        log.append_receipt(_create_dummy_receipt(f"agent-{i}", f"action_{i}"))
+    return log
+
+
+def test_consistency_proofs_verify_for_every_size_pair():
+    log = _log_with(17)
+    for new in range(0, 18):
+        for old in range(0, new + 1):
+            proof = log.get_consistency_proof(old, new)
+            valid, reason = TransparencyLog.verify_consistency_proof(proof)
+            assert valid, (old, new, reason)
+
+
+def test_consistency_proof_rejects_forged_roots():
+    from agent_witness.models import ConsistencyProof
+
+    forged = ConsistencyProof(
+        old_size=3, new_size=8, old_root="aa" * 32, new_root="bb" * 32, proof_hashes=["cc" * 32] * 5
+    )
+    valid, _ = TransparencyLog.verify_consistency_proof(forged)
+    assert valid is False
+
+    log = _log_with(8)
+    proof = log.get_consistency_proof(3, 8)
+    proof.new_root = "00" * 32
+    assert TransparencyLog.verify_consistency_proof(proof)[0] is False
+
+    proof = log.get_consistency_proof(3, 8)
+    proof.old_root = "00" * 32
+    assert TransparencyLog.verify_consistency_proof(proof)[0] is False
+
+
+def test_consistency_proof_rejects_tampered_or_truncated_path():
+    log = _log_with(13)
+    for old in range(1, 13):
+        proof = log.get_consistency_proof(old, 13)
+        for i in range(len(proof.proof_hashes)):
+            tampered = log.get_consistency_proof(old, 13)
+            tampered.proof_hashes[i] = "11" * 32
+            assert TransparencyLog.verify_consistency_proof(tampered)[0] is False, (old, i)
+        truncated = log.get_consistency_proof(old, 13)
+        truncated.proof_hashes = truncated.proof_hashes[:-1]
+        assert TransparencyLog.verify_consistency_proof(truncated)[0] is False, old
+
+
+def test_consistency_proof_detects_rewritten_history():
+    honest = _log_with(6)
+    old_root = honest.get_root(3)
+
+    forked = TransparencyLog()
+    forked.append_receipt(_create_dummy_receipt("agent-0", "action_0"))
+    forked.append_receipt(_create_dummy_receipt("agent-1", "action_1"))
+    forked.append_receipt(_create_dummy_receipt("attacker", "rewritten"))
+    for i in range(3, 6):
+        forked.append_receipt(_create_dummy_receipt(f"agent-{i}", f"action_{i}"))
+
+    proof = forked.get_consistency_proof(3, 6)
+    proof.old_root = old_root
+    assert TransparencyLog.verify_consistency_proof(proof)[0] is False
+
+
+def test_inclusion_proofs_verify_at_every_size_and_bind_position():
+    log = _log_with(11)
+    for size in range(1, 12):
+        for idx in range(size):
+            proof = log.get_inclusion_proof(idx, tree_size=size)
+            assert proof.log_root == log.get_root(size)
+            assert TransparencyLog.verify_inclusion_proof(proof) is True, (idx, size)
+
+    proof = log.get_inclusion_proof(2, tree_size=11)
+    proof.log_index = 3
+    assert TransparencyLog.verify_inclusion_proof(proof) is False
+    proof = log.get_inclusion_proof(10, tree_size=11)
+    proof.tree_size = 16
+    assert TransparencyLog.verify_inclusion_proof(proof) is False
+
+
+def test_empty_log_root_is_rfc6962_empty_hash():
+    import hashlib
+
+    assert TransparencyLog().get_root() == hashlib.sha256(b"").hexdigest()
