@@ -41,6 +41,8 @@ def export_proof_bundle(receipt: WitnessReceipt, step_index: int) -> ProofBundle
         signature=receipt.signature,
         disclosed_step=step_dict,
         merkle_proof=merkle_proof,
+        system_prompt_hash=receipt.system_prompt_hash,
+        step_count=receipt.step_count,
     )
 
 
@@ -52,8 +54,12 @@ def verify_proof_bundle(
     Verifies a standalone ProofBundle:
     1. Reconstructs canonical leaf hash for the disclosed step using RFC 6962 0x00 prefix.
     2. Validates that the reconstructed leaf hash matches disclosed_step['leaf_hash'].
-    3. Verifies the Merkle inclusion proof against merkle_root using RFC 6962 0x01 prefixes.
-    4. If a signer is provided, verifies the signature over the root.
+    3. Checks that the proof's leaf_index and audit path directions match the
+       disclosed step's position (and the tree height, when step_count is present).
+    4. Verifies the Merkle inclusion proof against merkle_root using RFC 6962 0x01 prefixes.
+    5. If a signer is provided, verifies the agent signature over the attested root.
+       Without a signer, only Merkle membership is checked: anyone can build a
+       bundle that passes against a root they chose themselves.
 
     Returns:
         (is_valid, reason)
@@ -101,19 +107,40 @@ def verify_proof_bundle(
     if merkle_proof.leaf_hash != recorded_leaf_hash:
         return False, "Merkle proof leaf_hash does not match disclosed step leaf_hash"
 
+    # Bind the audit path to the disclosed position so a valid path cannot be
+    # replayed for a step claiming a different index.
+    if merkle_proof.leaf_index != step.index:
+        return False, f"Merkle proof leaf_index {merkle_proof.leaf_index} != disclosed step index {step.index}"
+
+    step_count = bundle_data.get("step_count") or 0
+    if step_count:
+        if not 0 <= step.index < step_count:
+            return False, f"Disclosed step index {step.index} out of range for step_count {step_count}"
+        expected_depth = (step_count - 1).bit_length()
+        if len(merkle_proof.audit_path) != expected_depth:
+            return False, f"Audit path length {len(merkle_proof.audit_path)} != tree height {expected_depth}"
+
+    idx = merkle_proof.leaf_index
+    for node in merkle_proof.audit_path:
+        expected_direction = "left" if idx & 1 else "right"
+        if node.get("direction") != expected_direction:
+            return False, "Audit path directions do not match the disclosed step index"
+        idx >>= 1
+
     is_member = verify_merkle_proof(recorded_leaf_hash, merkle_proof, merkle_root)
     if not is_member:
         return False, f"Merkle inclusion proof verification failed against root {merkle_root}"
 
-    # 4. Optional signature verification
-    if signer:
-        agent_id = bundle_data.get("agent_id", "")
-        model_id = bundle_data.get("model_id", "")
-        sig = bundle_data.get("signature", "")
-        # Note: In full receipts, payload includes prompt hash and step count;
-        # if signer is provided, user can verify root level signature
-        if hasattr(signer, "verify"):
-            # If standard HMAC-SHA256 signature is provided
-            pass
+    # 5. Signature verification over the attested root
+    if signer is not None:
+        prompt_hash = bundle_data.get("system_prompt_hash")
+        if not prompt_hash or not step_count:
+            return False, "Bundle lacks system_prompt_hash/step_count needed to verify the signature"
+        payload = (
+            f"{bundle_data.get('agent_id', '')}:{bundle_data.get('model_id', '')}:"
+            f"{prompt_hash}:{merkle_root}:{step_count}"
+        )
+        if not signer.verify(payload.encode("utf-8"), bundle_data.get("signature", "")):
+            return False, "Agent signature over the Merkle root is invalid"
 
     return True, f"Verified: Step #{step.index} is cryptographically bound to Merkle root {merkle_root}"

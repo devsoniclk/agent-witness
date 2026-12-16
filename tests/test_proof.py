@@ -85,3 +85,79 @@ def test_export_proof_out_of_bounds():
 
     with pytest.raises(IndexError):
         export_proof_bundle(receipt, step_index=5)
+
+
+def _signed_bundle(step_index=1, steps=5):
+    signer = AgentSigner()
+    engine = WitnessEngine("sig-agent", "model-x", "Signed prompt", signer=signer)
+    for i in range(steps):
+        engine.record_step(StepType.THOUGHT, f"step {i}")
+    receipt = engine.finalize_receipt()
+    return signer, receipt, export_proof_bundle(receipt, step_index=step_index).to_dict()
+
+
+def test_proof_bundle_carries_signed_payload_fields():
+    _, receipt, bundle = _signed_bundle()
+    assert bundle["system_prompt_hash"] == receipt.system_prompt_hash
+    assert bundle["step_count"] == receipt.step_count
+
+
+def test_proof_bundle_signature_verified_when_signer_given():
+    signer, _, bundle = _signed_bundle()
+    is_valid, reason = verify_proof_bundle(bundle, signer=signer)
+    assert is_valid, reason
+
+
+def test_proof_bundle_rejects_wrong_signer():
+    _, _, bundle = _signed_bundle()
+    is_valid, reason = verify_proof_bundle(bundle, signer=AgentSigner())
+    assert not is_valid
+    assert "signature" in reason.lower()
+
+
+def test_self_rooted_forgery_passes_membership_but_fails_signature():
+    """An attacker can build a one-step tree with any content and its own root.
+
+    Membership alone accepts it; a caller that supplies the agent's key must not.
+    """
+    signer, receipt, _ = _signed_bundle()
+    forger = WitnessEngine("sig-agent", "model-x", "Signed prompt", signer=AgentSigner())
+    for i in range(receipt.step_count):
+        forger.record_step(StepType.THOUGHT, "forged" if i == 1 else f"step {i}")
+    forged = export_proof_bundle(forger.finalize_receipt(), step_index=1).to_dict()
+    forged["signature"] = receipt.signature
+
+    assert verify_proof_bundle(forged)[0] is True
+    is_valid, reason = verify_proof_bundle(forged, signer=signer)
+    assert not is_valid
+
+
+def test_proof_bundle_signer_requires_payload_fields():
+    signer, _, bundle = _signed_bundle()
+    del bundle["system_prompt_hash"]
+    is_valid, reason = verify_proof_bundle(bundle, signer=signer)
+    assert not is_valid
+    assert "system_prompt_hash" in reason
+
+
+def test_proof_bundle_rejects_mismatched_leaf_index_and_path():
+    _, _, bundle = _signed_bundle(step_index=2)
+    bundle["merkle_proof"]["leaf_index"] = 3
+    assert verify_proof_bundle(bundle)[0] is False
+
+    _, _, bundle = _signed_bundle(step_index=2)
+    bundle["merkle_proof"]["audit_path"].append({"direction": "right", "hash": "00" * 32})
+    assert verify_proof_bundle(bundle)[0] is False
+
+    _, _, bundle = _signed_bundle(step_index=2)
+    first = bundle["merkle_proof"]["audit_path"][0]
+    first["direction"] = "left" if first["direction"] == "right" else "right"
+    assert verify_proof_bundle(bundle)[0] is False
+
+
+def test_legacy_bundle_without_new_fields_still_verifies_membership():
+    _, _, bundle = _signed_bundle()
+    del bundle["system_prompt_hash"]
+    del bundle["step_count"]
+    is_valid, reason = verify_proof_bundle(bundle)
+    assert is_valid, reason
