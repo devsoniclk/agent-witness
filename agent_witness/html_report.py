@@ -115,6 +115,8 @@ def render_html_report(
                 signature=receipt.get("signature", ""),
                 disclosed_step=receipt.get("disclosed_step", {}),
                 merkle_proof=MerkleProof(**receipt.get("merkle_proof", {})),
+                system_prompt_hash=receipt.get("system_prompt_hash", ""),
+                step_count=receipt.get("step_count", 0),
             )
         else:
             receipt = WitnessReceipt(**receipt)

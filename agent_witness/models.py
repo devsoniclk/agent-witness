@@ -75,6 +75,9 @@ class ProofBundle:
     signature: str
     disclosed_step: Dict[str, Any]
     merkle_proof: MerkleProof
+    # Needed to rebuild the signed attestation payload; empty/0 in pre-0.10.1 bundles.
+    system_prompt_hash: str = ""
+    step_count: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
