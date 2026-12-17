@@ -210,9 +210,9 @@ agent-witness bridge run --agent-id my-agent --spec-file steps.json --generate-z
 agent-witness bridge verify --receipt-file pipeline_receipt.json
 
 # 14. Byzantine Fault Tolerant (BFT) Consensus & Equivocation Auditing
-agent-witness con bft-round --receipt trade_receipt.witness --validators agent-1,agent-2,agent-3,agent-4 --out bft_cert.json
-agent-witness con bft-verify bft_cert.json
-agent-witness con detect-equivocation votes.json
+agent-witness consensus bft-round --receipt trade_receipt.witness --validators agent-1,agent-2,agent-3,agent-4 --out bft_cert.json --keys-out validator_keys.json
+agent-witness consensus bft-verify bft_cert.json --trusted-keys validator_keys.json
+agent-witness consensus detect-equivocation votes.json
 ```
 
 ---
@@ -285,6 +285,7 @@ Measured on Apple Silicon (M5 Air):
 - Redacted leaves preserve original canonical leaf hashes, preventing tree drift while maintaining total payload privacy.
 - Transparency log enforces tamper-evident append-only sequence checks and Signed Tree Heads.
 - Receipts, checkpoints, credentials, delegation grants and consensus votes are signed with Ed25519 (RFC 8032). `pubkey_hex` is the real public key, so anyone can check a signature with `verify_signature(pubkey_hex, message, signature_hex)` or `WitnessEngine.verify_receipt(receipt)` and no shared secret.
+- A signature only proves who signed if you already trust the key. `verify_bft_certificate` and `verify_consensus_receipt` take `trusted_pubkeys` (agent ID to public key) so a verifier can pin the validator set: votes are checked with the pinned key, and votes from anyone else are not counted. `verify_bft_certificate` also takes `validator_weights`, which replaces the weights votes claim and sets quorum to more than two thirds of the pinned total. Without pinned keys, votes are checked against the key they carry and listed under `unverified_precommits` / `unverified_approvals`. Each validator and each key counts once.
 - If the `cryptography` package is installed it is used for Ed25519, because it is constant time. Without it a pure Python implementation is used, which gives identical signatures but is not constant time. Install `cryptography` on any long-running service that holds a signing key.
 - All other primitives (SHA-256, Keccak-256, EIP-712) are implemented with zero external runtime dependencies.
 

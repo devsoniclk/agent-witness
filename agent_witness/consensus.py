@@ -12,6 +12,35 @@ from .models import AgentAttestation, ConsensusReceipt, WitnessReceipt
 from .signer import AgentSigner, verify_signature
 
 
+def _trust_map(
+    signers: Optional[Dict[str, AgentSigner]],
+    trusted_pubkeys: Optional[Dict[str, str]],
+) -> Dict[str, str]:
+    """Agent ID to the Ed25519 public key (lowercase hex) a verifier trusts for it."""
+    keys: Dict[str, str] = {}
+    for agent_id, pubkey in (trusted_pubkeys or {}).items():
+        keys[agent_id] = str(pubkey).removeprefix("0x").lower()
+    for agent_id, signer in (signers or {}).items():
+        keys[agent_id] = signer.pubkey_hex.lower()
+    return keys
+
+
+def _check_signature(
+    trusted: Dict[str, str],
+    agent_id: str,
+    claimed_pubkey: str,
+    payload: bytes,
+    signature: str,
+) -> bool:
+    """Checks a signature with the trusted key for ``agent_id``, or the claimed key if none."""
+    claimed = (claimed_pubkey or "").removeprefix("0x").lower()
+    if agent_id in trusted:
+        if claimed and claimed != trusted[agent_id]:
+            return False
+        return verify_signature(trusted[agent_id], payload, signature)
+    return verify_signature(claimed, payload, signature)
+
+
 class MultiAgentConsensusEngine:
     """
     Coordinates multi-agent cryptographic attestation and threshold consensus
@@ -89,6 +118,7 @@ class MultiAgentConsensusEngine:
 def verify_consensus_receipt(
     receipt: ConsensusReceipt,
     signers: Optional[Dict[str, AgentSigner]] = None,
+    trusted_pubkeys: Optional[Dict[str, str]] = None,
 ) -> Tuple[bool, Dict[str, Any]]:
     """
     Verifies multi-agent consensus receipt:
@@ -98,8 +128,18 @@ def verify_consensus_receipt(
        an agent that attested conflicting verdicts contributes no approval.
     4. Returns overall validity and granular report. Approvals from agents with no
        entry in ``signers`` are counted but listed under ``unverified_approvals``.
+
+    ``trusted_pubkeys`` maps agent IDs to the Ed25519 public keys (hex) a
+    third-party verifier trusts, without needing the agents' private keys. When
+    ``signers`` or ``trusted_pubkeys`` is given, an attestation is checked with
+    the trusted key and a different ``agent_pubkey`` fails. With
+    ``trusted_pubkeys``, approvals from agents outside that set are not counted
+    (``untrusted_agents``); with ``signers`` alone they are counted and listed
+    under ``unverified_approvals``.
     """
     signers = signers or {}
+    trusted = _trust_map(signers, trusted_pubkeys)
+    untrusted_agents: List[str] = []
     total = len(receipt.attestations)
     approved = 0
     rejected = 0
@@ -126,15 +166,16 @@ def verify_consensus_receipt(
             duplicate_agents.append(att.agent_id)
         seen_agents.add(att.agent_id)
 
-        if att.agent_id in signers:
-            sig_valid = signers[att.agent_id].verify(payload, att.signature)
-        else:
-            sig_valid = verify_signature(att.agent_pubkey, payload, att.signature)
+        sig_valid = _check_signature(trusted, att.agent_id, att.agent_pubkey, payload, att.signature)
         if not sig_valid:
             signature_failures.append(att.agent_id)
 
+        is_trusted = trusted_pubkeys is None or att.agent_id in trusted
+        if not is_trusted and att.agent_id not in untrusted_agents:
+            untrusted_agents.append(att.agent_id)
+
         counted = False
-        if att.verdict == "APPROVE" and sig_valid:
+        if att.verdict == "APPROVE" and sig_valid and is_trusted:
             if (
                 att.agent_id not in conflicting_agents
                 and att.agent_id not in counted_agents
@@ -145,7 +186,7 @@ def verify_consensus_receipt(
                 counted_agents.add(att.agent_id)
                 if att.agent_pubkey:
                     counted_pubkeys.add(att.agent_pubkey)
-                if att.agent_id not in signers:
+                if att.agent_id not in trusted:
                     unverified_approvals.append(att.agent_id)
         elif att.verdict == "REJECT":
             rejected += 1
@@ -174,6 +215,7 @@ def verify_consensus_receipt(
         "duplicate_agents": duplicate_agents,
         "conflicting_agents": conflicting_agents,
         "unverified_approvals": unverified_approvals,
+        "untrusted_agents": untrusted_agents,
         "attestations": attestation_reports,
     }
 
@@ -343,8 +385,9 @@ class EquivocationDetector:
     def audit_votes(
         votes: List[BFTVote],
         signers: Optional[Dict[str, AgentSigner]] = None,
+        trusted_pubkeys: Optional[Dict[str, str]] = None,
     ) -> List[ByzantineFaultEvidence]:
-        signers = signers or {}
+        trusted = _trust_map(signers, trusted_pubkeys)
         evidence_list: List[ByzantineFaultEvidence] = []
         seen: Dict[Tuple[str, int, str], BFTVote] = {}
 
@@ -354,10 +397,8 @@ class EquivocationDetector:
 
             # Check signature integrity. A vote with no signature and no known
             # signer has nothing to check here; it is still audited for equivocation.
-            if v.agent_id in signers:
-                sig_ok = signers[v.agent_id].verify(v.get_signing_payload(), v.signature)
-            elif v.signature:
-                sig_ok = verify_signature(v.agent_pubkey, v.get_signing_payload(), v.signature)
+            if v.agent_id in trusted or v.signature:
+                sig_ok = _check_signature(trusted, v.agent_id, v.agent_pubkey, v.get_signing_payload(), v.signature)
             else:
                 sig_ok = True
             if not sig_ok:
@@ -601,45 +642,93 @@ class ByzantineConsensusEngine:
 def verify_bft_certificate(
     cert: BFTConsensusCertificate,
     signers: Optional[Dict[str, AgentSigner]] = None,
+    trusted_pubkeys: Optional[Dict[str, str]] = None,
+    validator_weights: Optional[Dict[str, int]] = None,
 ) -> Tuple[bool, Dict[str, Any]]:
     """
     Forensically verifies a BFTConsensusCertificate:
     1. Re-validates Byzantine quorum math: committed_weight >= quorum_threshold.
     2. Cryptographically verifies signatures on all precommits and prevotes.
     3. Confirms that no slashed or equivocating agents contributed to the quorum.
+
+    Each validator counts once, and only APPROVE precommits for the
+    certificate's own root and round count.
+
+    ``trusted_pubkeys`` maps validator IDs to the Ed25519 public keys (hex) the
+    verifier trusts; ``signers`` adds the keys of local signers. A vote from a
+    trusted validator is checked with the trusted key. With ``trusted_pubkeys``,
+    precommits from validators outside the set are not counted
+    (``untrusted_agents``). Otherwise a vote from an unknown validator is
+    checked with the key it carries, which proves nothing about who made it,
+    and is listed under ``unverified_precommits`` if counted.
+
+    ``validator_weights`` pins each validator's weight. Votes then count with
+    the pinned weight instead of the weight they claim, and quorum is the
+    higher of the certificate's threshold and more than two thirds of the
+    pinned total.
     """
-    signers = signers or {}
+    trusted = _trust_map(signers, trusted_pubkeys)
     prevotes = [BFTVote.from_dict(d) for d in cert.prevotes]
     precommits = [BFTVote.from_dict(d) for d in cert.precommits]
 
     # Detect any unhandled equivocations
     ev_detector = EquivocationDetector()
     all_votes = prevotes + precommits
-    discovered_evidence = ev_detector.audit_votes(all_votes, signers=signers)
+    discovered_evidence = ev_detector.audit_votes(all_votes, signers=signers, trusted_pubkeys=trusted_pubkeys)
 
     slashed = set(cert.slashed_agents)
     for ev in discovered_evidence:
         slashed.add(ev.agent_id)
 
+    quorum_threshold = cert.quorum_threshold
+    if validator_weights:
+        pinned_total = sum(validator_weights.values())
+        quorum_threshold = max(quorum_threshold, (2 * pinned_total) // 3 + 1)
+
     valid_precommit_weight = 0
-    sig_failures = []
+    sig_failures: List[str] = []
+    untrusted_agents: List[str] = []
+    unverified_precommits: List[str] = []
+    duplicate_precommits: List[str] = []
+    counted_agents: Set[str] = set()
+    counted_pubkeys: Set[str] = set()
 
     for vote in precommits:
         if vote.agent_id in slashed:
             continue
 
-        if vote.agent_id in signers:
-            sig_ok = signers[vote.agent_id].verify(vote.get_signing_payload(), vote.signature)
-        else:
-            sig_ok = verify_signature(vote.agent_pubkey, vote.get_signing_payload(), vote.signature)
-        if not sig_ok:
+        if not _check_signature(trusted, vote.agent_id, vote.agent_pubkey, vote.get_signing_payload(), vote.signature):
             sig_failures.append(vote.agent_id)
             continue
 
-        if vote.verdict == "APPROVE" and vote.merkle_root == cert.merkle_root:
-            valid_precommit_weight += vote.weight
+        if trusted_pubkeys is not None and vote.agent_id not in trusted:
+            if vote.agent_id not in untrusted_agents:
+                untrusted_agents.append(vote.agent_id)
+            continue
+        if validator_weights is not None and vote.agent_id not in validator_weights:
+            if vote.agent_id not in untrusted_agents:
+                untrusted_agents.append(vote.agent_id)
+            continue
 
-    quorum_satisfied = (valid_precommit_weight >= cert.quorum_threshold) and (len(sig_failures) == 0)
+        vt = vote.vote_type.value if isinstance(vote.vote_type, BFTVoteType) else str(vote.vote_type)
+        if vote.verdict != "APPROVE" or vote.merkle_root != cert.merkle_root:
+            continue
+        if vt != BFTVoteType.PRECOMMIT.value or vote.round != cert.round:
+            continue
+
+        pubkey = trusted.get(vote.agent_id, (vote.agent_pubkey or "").lower())
+        if vote.agent_id in counted_agents or pubkey in counted_pubkeys:
+            duplicate_precommits.append(vote.agent_id)
+            continue
+        counted_agents.add(vote.agent_id)
+        counted_pubkeys.add(pubkey)
+        if vote.agent_id not in trusted:
+            unverified_precommits.append(vote.agent_id)
+
+        weight = validator_weights[vote.agent_id] if validator_weights else vote.weight
+        valid_precommit_weight += weight
+
+    quorum_satisfied = (valid_precommit_weight >= quorum_threshold) and (len(sig_failures) == 0)
 
     report = {
         "certificate_id": cert.certificate_id,
@@ -648,11 +737,14 @@ def verify_bft_certificate(
         "is_finalized": cert.is_finalized and quorum_satisfied,
         "quorum_satisfied": quorum_satisfied,
         "valid_precommit_weight": valid_precommit_weight,
-        "quorum_threshold": cert.quorum_threshold,
+        "quorum_threshold": quorum_threshold,
         "total_weight": cert.total_weight,
         "byzantine_threshold_f": cert.byzantine_threshold_f,
         "slashed_agents": sorted(list(slashed)),
         "signature_failures": sig_failures,
+        "untrusted_agents": untrusted_agents,
+        "unverified_precommits": unverified_precommits,
+        "duplicate_precommits": duplicate_precommits,
         "evidence_count": len(cert.evidence) + len(discovered_evidence),
     }
 
