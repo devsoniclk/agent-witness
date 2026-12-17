@@ -171,6 +171,8 @@ agent-witness inspect trade_receipt.witness --html dossier.html
 
 # 2. Verify Merkle root integrity
 agent-witness verify trade_receipt.witness
+# Check it was signed with the agent's known key, not just the key the receipt names
+agent-witness verify trade_receipt.witness --trusted-keys agent_keys.json
 
 # 3. Launch Model Context Protocol (MCP) stdio server for AI agents
 agent-witness mcp --log-dir .witness_log

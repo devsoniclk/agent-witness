@@ -79,6 +79,7 @@ def main() -> None:
     # verify
     p_ver = subparsers.add_parser("verify", help="Verify Merkle root integrity of a receipt.")
     p_ver.add_argument("receipt_file", help="Path to .witness or JSON receipt file.")
+    p_ver.add_argument("--trusted-keys", help='JSON file of trusted agent keys: {agent_id: pubkey_hex}. The receipt must be signed with the key listed for its agent.')
 
     # audit (v0.4.0)
     p_aud = subparsers.add_parser("audit", help="Run comprehensive multi-layer forensic audit on a receipt.")
@@ -86,6 +87,7 @@ def main() -> None:
     p_aud.add_argument("--log-dir", help="Optional transparency log directory to audit inclusion against.")
     p_aud.add_argument("--consensus", help="Optional consensus receipt file to audit quorum against.")
     p_aud.add_argument("--prompt-hash", help="Optional expected system prompt SHA-256 hash.")
+    p_aud.add_argument("--trusted-keys", help='JSON file of trusted agent keys: {agent_id: pubkey_hex}. The receipt must be signed with the key listed for its agent.')
     p_aud.add_argument("--json", action="store_true", help="Output audit report as JSON.")
     p_aud.add_argument("--html", help="Optional output path to generate an interactive HTML dossier.")
 
@@ -356,12 +358,17 @@ def main() -> None:
         with open(args.receipt_file, "r", encoding="utf-8") as f:
             data = json.load(f)
         receipt = WitnessReceipt(**data)
-        report = verify_trajectory_integrity(receipt)
+        trusted, _weights = _load_trusted_keys(args.trusted_keys)
+        report = verify_trajectory_integrity(receipt, trusted_pubkeys=trusted)
         if report.is_valid:
             print("==================================================================")
             print(" VERIFICATION SUCCESSFUL")
             print("==================================================================")
             print(f"VERIFIED: Merkle root {receipt.merkle_root} matches all {receipt.step_count} deliberation steps.")
+            if trusted is None:
+                print("NOTE: signed with the key named in the receipt itself. Use --trusted-keys to check it is the agent's key.")
+            else:
+                print(f"SIGNER: the trusted key for agent {receipt.agent_id}.")
             print("==================================================================")
         else:
             print("==================================================================")
@@ -398,6 +405,7 @@ def main() -> None:
             transparency_log=log_inst,
             consensus_receipt=consensus_rec,
             expected_prompt_hash=args.prompt_hash,
+            trusted_pubkeys=_load_trusted_keys(args.trusted_keys)[0],
         )
 
         if args.json:

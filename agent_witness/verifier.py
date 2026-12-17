@@ -80,12 +80,19 @@ def verify_trajectory_integrity(
     consensus_receipt: Optional[ConsensusReceipt | Dict[str, Any]] = None,
     expected_prompt_hash: Optional[str] = None,
     policy_guard: Optional[Any] = None,
+    trusted_pubkeys: Optional[Dict[str, str]] = None,
 ) -> TrajectoryAuditReport:
     """
     Performs end-to-end cryptographic and forensic verification of an agent deliberation trajectory.
     Audits step sequence continuity, temporal monotonicity, canonical RFC 6962 leaf hashes,
     Merkle action tree root integrity, agent signature authenticity, transparency log inclusion,
     selective disclosure redactions, policy guardrails, and multi-agent threshold consensus quorums.
+
+    A receipt carries its own ``agent_pubkey``, so on its own the signature
+    only shows the receipt was signed by *some* key. Pass ``trusted_pubkeys``
+    (agent ID to Ed25519 public key hex) to require the key you know for that
+    agent: an agent outside the map, or a receipt naming a different key,
+    fails. ``signer`` checks against that signer's own key instead.
     """
     if isinstance(receipt, dict):
         rec = WitnessReceipt(
@@ -252,24 +259,50 @@ def verify_trajectory_integrity(
 
     # 6. Cryptographic Signature Authenticity
     payload = f"{rec.agent_id}:{rec.model_id}:{rec.system_prompt_hash}:{rec.merkle_root}:{rec.step_count}".encode("utf-8")
+    sig_fail_detail = "Cryptographic signature verification failed for attestation payload."
     if signer:
+        key_source = "signer"
         sig_ok = signer.verify(payload, rec.signature)
+    elif trusted_pubkeys is not None:
+        key_source = "trusted"
+        pinned = trusted_pubkeys.get(rec.agent_id)
+        if not pinned:
+            sig_ok = False
+            sig_fail_detail = f"Agent {rec.agent_id!r} is not in the trusted key set."
+        elif rec.agent_pubkey and rec.agent_pubkey.lower() != pinned.lower():
+            sig_ok = False
+            sig_fail_detail = (
+                f"Receipt names key {rec.agent_pubkey[:16]}... but the trusted key for "
+                f"{rec.agent_id!r} is {pinned[:16]}..."
+            )
+        else:
+            sig_ok = verify_signature(pinned, payload, rec.signature)
     else:
+        key_source = "receipt"
         sig_ok = verify_signature(rec.agent_pubkey, payload, rec.signature)
     if sig_ok:
+        if key_source == "receipt":
+            details = (
+                f"Signature matches the key the receipt itself names ({rec.agent_pubkey[:16]}...). "
+                "That key is not pinned, so this does not show who the agent is; pass trusted keys to check."
+            )
+        elif key_source == "trusted":
+            details = f"Signature verified with the trusted key for {rec.agent_id!r} ({trusted_pubkeys[rec.agent_id][:16]}...)."
+        else:
+            details = f"Signature verified with the supplied signer's key ({rec.agent_pubkey[:16]}...)."
         checks.append(AuditCheck(
             name="SIGNATURE_AUTHENTICITY",
             status="PASS",
-            details=f"Signature verified successfully against agent pubkey ({rec.agent_pubkey[:16]}...).",
-            metadata={"agent_pubkey": rec.agent_pubkey},
+            details=details,
+            metadata={"agent_pubkey": rec.agent_pubkey, "key_source": key_source, "key_pinned": key_source != "receipt"},
         ))
     else:
         failed_count += 1
         checks.append(AuditCheck(
             name="SIGNATURE_AUTHENTICITY",
             status="FAIL",
-            details="Cryptographic signature verification failed for attestation payload.",
-            metadata={"signature": rec.signature},
+            details=sig_fail_detail,
+            metadata={"signature": rec.signature, "key_source": key_source},
         ))
 
     # 7. System Prompt Hash Invariant
