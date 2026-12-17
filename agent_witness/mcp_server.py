@@ -142,6 +142,11 @@ class WitnessMCPServer:
                             "type": "string",
                             "description": "Optional expected system prompt SHA-256 hash to verify against.",
                         },
+                        "trusted_pubkeys": {
+                            "type": "object",
+                            "additionalProperties": {"type": "string"},
+                            "description": "Optional map of agent ID to Ed25519 public key hex. The receipt must be signed with the key listed for its agent.",
+                        },
                     },
                 },
             },
@@ -788,11 +793,19 @@ class WitnessMCPServer:
 
                 log_dir = arguments.get("log_dir")
                 log_instance = TransparencyLog(log_dir=log_dir) if log_dir else None
+                trusted_pubkeys = arguments.get("trusted_pubkeys")
+                if trusted_pubkeys is not None and not (
+                    isinstance(trusted_pubkeys, dict)
+                    and all(isinstance(k, str) and isinstance(v, str) for k, v in trusted_pubkeys.items())
+                ):
+                    return {"error": "trusted_pubkeys must map agent IDs to public key hex strings."}
                 report = verify_trajectory_integrity(
                     receipt=receipt,
-                    signer=self.signer,
+                    # Trusted keys decide who signed; the server's own signer would override them.
+                    signer=None if trusted_pubkeys is not None else self.signer,
                     transparency_log=log_instance,
                     expected_prompt_hash=arguments.get("expected_prompt_hash"),
+                    trusted_pubkeys=trusted_pubkeys,
                 )
                 return report.to_dict()
 
