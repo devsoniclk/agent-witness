@@ -256,6 +256,10 @@ def main() -> None:
     p_dv.add_argument("grants_file", help="Path to JSON file containing list of grants.")
     p_dv.add_argument("--root", required=True, help="Expected root orchestrator agent ID.")
     p_dv.add_argument("--receipt-file", help="Optional receipt file to verify compliance.")
+    p_dv.add_argument(
+        "--root-pubkey",
+        help="Hex Ed25519 public key the root grant must be signed with. Without it the root is not pinned.",
+    )
     p_dv.add_argument("--json", action="store_true", help="Output verification report as JSON.")
 
     # blind
@@ -982,6 +986,7 @@ def main() -> None:
                 root_agent_id=args.root,
                 grants=grants,
                 action_receipts=receipts,
+                root_pubkey=args.root_pubkey,
             )
             if args.json:
                 print(json.dumps(report.to_dict(), indent=2))
@@ -997,6 +1002,8 @@ def main() -> None:
                     print("Violations:")
                     for v in report.violations:
                         print(f"  - {v}")
+                if not args.root_pubkey:
+                    print("Note:               root key not pinned; pass --root-pubkey to check who issued the chain.")
                 print("==================================================================")
             if not report.is_valid:
                 sys.exit(1)
