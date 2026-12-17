@@ -40,6 +40,25 @@ from .crosschain import CrossChainAttestationDispatcher
 from .rollup import RollupBatchAggregator, RollupBatchReceipt, RollupInclusionProof
 
 
+
+def _load_trusted_keys(path):
+    """Reads a trusted-keys file into (agent_id -> pubkey_hex, agent_id -> weight or None)."""
+    if not path:
+        return None, None
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    keys, weights = {}, {}
+    for agent_id, entry in data.items():
+        if isinstance(entry, dict):
+            keys[agent_id] = entry["public_key"]
+            if "weight" in entry:
+                weights[agent_id] = int(entry["weight"])
+        else:
+            keys[agent_id] = entry
+    if weights and set(weights) != set(keys):
+        raise SystemExit("Error: give a weight for every validator in --trusted-keys, or for none.")
+    return keys, weights or None
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="agent-witness",
@@ -130,15 +149,18 @@ def main() -> None:
     con_sub = p_con.add_subparsers(dest="con_command", required=True)
     p_cv = con_sub.add_parser("verify", help="Verify a multi-agent consensus receipt.")
     p_cv.add_argument("consensus_file", help="Path to consensus receipt JSON file.")
+    p_cv.add_argument("--trusted-keys", help='JSON file of trusted validator keys: {agent_id: pubkey_hex} or {agent_id: {"public_key": pubkey_hex, "weight": n}}.' + " Approvals from other agents are not counted.")
 
     p_cbft = con_sub.add_parser("bft-round", help="Execute or simulate a 2-phase Byzantine Fault Tolerant consensus round.")
     p_cbft.add_argument("--receipt", help="Path to .witness receipt file.")
     p_cbft.add_argument("--root", help="Explicit Merkle root hex string if receipt not provided.")
     p_cbft.add_argument("--validators", default="agent-1,agent-2,agent-3,agent-4", help="Comma-separated validator agent IDs.")
     p_cbft.add_argument("--out", help="Optional output path for BFT certificate JSON.")
+    p_cbft.add_argument("--keys-out", help="Optional output path for the validators' public keys, for bft-verify --trusted-keys.")
 
     p_cbft_v = con_sub.add_parser("bft-verify", help="Forensically verify a BFT consensus certificate.")
     p_cbft_v.add_argument("cert_file", help="Path to BFT certificate JSON file.")
+    p_cbft_v.add_argument("--trusted-keys", help='JSON file of trusted validator keys: {agent_id: pubkey_hex} or {agent_id: {"public_key": pubkey_hex, "weight": n}}.' + " Votes are checked against these keys and pinned weights.")
 
     p_ceq = con_sub.add_parser("detect-equivocation", help="Audit vote history for Byzantine equivocation fraud.")
     p_ceq.add_argument("votes_file", help="Path to JSON file containing array of BFT votes.")
@@ -604,7 +626,8 @@ def main() -> None:
                 attestations=[AgentAttestation(**a) for a in data["attestations"]],
                 timestamp=data.get("timestamp", 0.0),
             )
-            is_valid, report = verify_consensus_receipt(rec)
+            trusted, _weights = _load_trusted_keys(args.trusted_keys)
+            is_valid, report = verify_consensus_receipt(rec, trusted_pubkeys=trusted)
             print("==================================================================")
             print(" MULTI-AGENT CONSENSUS VERIFICATION")
             print("==================================================================")
@@ -670,13 +693,19 @@ def main() -> None:
                 with open(args.out, "w", encoding="utf-8") as f:
                     json.dump(cert.to_dict(), f, indent=2)
                 print(f"BFT Certificate written to: {args.out}")
+            if args.keys_out:
+                keys = {v: {"public_key": signers[v].pubkey_hex, "weight": validators[v]} for v in val_list}
+                with open(args.keys_out, "w", encoding="utf-8") as f:
+                    json.dump(keys, f, indent=2)
+                print(f"Validator public keys written to: {args.keys_out}")
 
         elif args.con_command == "bft-verify":
             from .consensus import BFTConsensusCertificate, verify_bft_certificate
             with open(args.cert_file, "r", encoding="utf-8") as f:
                 c_data = json.load(f)
             cert = BFTConsensusCertificate.from_dict(c_data)
-            is_valid, report = verify_bft_certificate(cert)
+            trusted, weights = _load_trusted_keys(args.trusted_keys)
+            is_valid, report = verify_bft_certificate(cert, trusted_pubkeys=trusted, validator_weights=weights)
 
             print("==================================================================")
             print(" BFT CONSENSUS CERTIFICATE VERIFICATION")
@@ -687,6 +716,10 @@ def main() -> None:
             print(f"Committed Weight:  {report['valid_precommit_weight']} / {report['quorum_threshold']}")
             print(f"Fault Tolerance:   f={report['byzantine_threshold_f']}")
             print(f"Slashed Agents:    {report['slashed_agents']}")
+            if report["untrusted_agents"]:
+                print(f"Untrusted Votes:   {report['untrusted_agents']} (not counted)")
+            if report["unverified_precommits"]:
+                print(f"Unverified Votes:  {report['unverified_precommits']} (no trusted key; pass --trusted-keys)")
             print(f"Final Status:      {'VERIFIED VALID' if is_valid else 'REJECTED'}")
             print("==================================================================")
             if not is_valid:
