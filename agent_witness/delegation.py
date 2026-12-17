@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Set
@@ -115,7 +116,18 @@ class DelegationDAGVerifier:
         action_receipts: Optional[List[WitnessReceipt]] = None,
         parent_signers: Optional[Dict[str, AgentSigner]] = None,
         current_time: Optional[float] = None,
+        root_pubkey: Optional[str] = None,
     ) -> DelegationLineageReport:
+        """Check a delegation chain from ``root_agent_id`` down, and optionally
+        the receipts of the agents it authorises.
+
+        Each grant must be signed by its parent and may only narrow what it
+        received: scope, expiry and budget. Pass ``root_pubkey`` (or a signer
+        for the root in ``parent_signers``) to pin the root's key; without it,
+        anyone can sign a root grant naming ``root_agent_id``.
+
+        Receipts must be signed by the key their grant was issued to.
+        """
         now = current_time if current_time is not None else time.time()
         violations: List[str] = []
         audit_trail: List[str] = []
@@ -139,6 +151,13 @@ class DelegationDAGVerifier:
         if first_grant.parent_agent_id != root_agent_id:
             violations.append(
                 f"Root grant parent_agent_id '{first_grant.parent_agent_id}' != expected root '{root_agent_id}'"
+            )
+        root_signer = parent_signers.get(root_agent_id) if parent_signers else None
+        if root_pubkey is not None and first_grant.parent_pubkey != root_pubkey:
+            violations.append("Root grant is not signed by the pinned root public key.")
+        elif root_pubkey is None and root_signer is None:
+            audit_trail.append(
+                "Root public key not pinned: the chain proves consistency, not that the root issued it."
             )
 
         # 2. Sequential delegation chain validation
@@ -178,14 +197,36 @@ class DelegationDAGVerifier:
                     )
                 if grant.parent_pubkey != prev_grant.child_pubkey:
                     violations.append(f"Lineage pubkey mismatch at {i}: parent_pubkey != previous child_pubkey")
+                # A child grant may not outlive or outspend the grant it came from.
+                if grant.expires_at > prev_grant.expires_at:
+                    violations.append(
+                        f"Grant {grant.grant_id} expires after its parent grant {prev_grant.grant_id}."
+                    )
+                if prev_grant.max_budget_usd is not None and (
+                    grant.max_budget_usd is None or grant.max_budget_usd > prev_grant.max_budget_usd
+                ):
+                    violations.append(
+                        f"Grant {grant.grant_id} budget exceeds its parent grant's ${prev_grant.max_budget_usd:.2f}."
+                    )
 
         # 3. Action receipt compliance check
         if action_receipts:
+            from .receipt import WitnessEngine  # local import: receipt imports models too
+
             grant_by_child = {g.child_agent_id: g for g in grants}
             for r_idx, receipt in enumerate(action_receipts):
                 target_grant = grant_by_child.get(receipt.agent_id)
                 if not target_grant:
                     violations.append(f"Receipt[{r_idx}] agent '{receipt.agent_id}' has no active delegation grant.")
+                    continue
+                # The agent id is just a label; the grant was issued to a key.
+                if receipt.agent_pubkey != target_grant.child_pubkey:
+                    violations.append(
+                        f"Receipt[{r_idx}] is not signed by the key grant {target_grant.grant_id} was issued to."
+                    )
+                    continue
+                if not WitnessEngine.verify_receipt(receipt):
+                    violations.append(f"Receipt[{r_idx}] signature or Merkle root does not verify.")
                     continue
 
                 allowed = set(target_grant.scope)
@@ -222,7 +263,11 @@ class DelegationDAGVerifier:
 
                     # Check tool scope
                     if st in (StepType.TOOL_CALL, "tool_call"):
-                        if not allow_all and tool_name and tool_name not in allowed:
+                        if not allow_all and not tool_name:
+                            violations.append(
+                                f"Receipt[{r_idx}] step {s_idx} is a tool call with no tool_name under a restricted scope"
+                            )
+                        elif not allow_all and tool_name not in allowed:
                             violations.append(
                                 f"Receipt[{r_idx}] step {s_idx} called unauthorized tool '{tool_name}' (allowed: {sorted(allowed)})"
                             )
@@ -231,8 +276,14 @@ class DelegationDAGVerifier:
                         violations.append(
                             f"Receipt[{r_idx}] step {s_idx} timestamp {step_ts} outside grant [{target_grant.created_at}, {target_grant.expires_at}]"
                         )
-                    # Check spend
-                    if isinstance(cost, (int, float)):
+                    # Check spend. A negative or non-finite cost would offset or
+                    # hide real spending, so it is a violation, not a refund.
+                    if isinstance(cost, bool) or not isinstance(cost, (int, float)):
+                        if cost not in (None, ""):
+                            violations.append(f"Receipt[{r_idx}] step {s_idx} has a non-numeric cost_usd")
+                    elif not math.isfinite(cost) or cost < 0:
+                        violations.append(f"Receipt[{r_idx}] step {s_idx} has an invalid cost_usd {cost}")
+                    else:
                         receipt_spent += float(cost)
 
                 if target_grant.max_budget_usd is not None and receipt_spent > target_grant.max_budget_usd:

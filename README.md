@@ -215,6 +215,11 @@ agent-witness bridge verify --receipt-file pipeline_receipt.json
 agent-witness consensus bft-round --receipt trade_receipt.witness --validators agent-1,agent-2,agent-3,agent-4 --out bft_cert.json --keys-out validator_keys.json
 agent-witness consensus bft-verify bft_cert.json --trusted-keys validator_keys.json
 agent-witness consensus detect-equivocation votes.json
+
+# 15. Delegation chains: each grant may only narrow scope, expiry and budget,
+#     and receipts must be signed by the key their grant was issued to.
+#     Pin the root's key, or anyone can sign a root grant in its name.
+agent-witness delegate verify grants.json --root root-agent --root-pubkey <hex> --receipt-file worker.witness
 ```
 
 ---

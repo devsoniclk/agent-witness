@@ -549,6 +549,7 @@ class WitnessMCPServer:
                         "root_agent_id": {"type": "string", "description": "Root orchestrator agent identifier."},
                         "grants": {"type": "array", "items": {"type": "object"}, "description": "List of DelegationCapability grant objects."},
                         "receipt_file": {"type": "string", "description": "Optional receipt file to verify compliance against grants."},
+                        "root_pubkey": {"type": "string", "description": "Optional hex Ed25519 key the root grant must be signed with."},
                     },
                     "required": ["root_agent_id", "grants"],
                 },
@@ -1266,6 +1267,7 @@ class WitnessMCPServer:
                     grants=grants,
                     action_receipts=receipts,
                     parent_signers={self.agent_id: self.signer},
+                    root_pubkey=arguments.get("root_pubkey"),
                 )
                 return report.to_dict()
 
