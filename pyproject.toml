@@ -42,3 +42,6 @@ Issues = "https://github.com/devsoniclk/agent-witness/issues"
 
 [tool.setuptools.packages.find]
 include = ["agent_witness*"]
+
+[tool.setuptools.package-data]
+agent_witness = ["py.typed"]
