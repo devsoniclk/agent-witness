@@ -339,3 +339,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.
 
 ## 12. License
 Distributed under the [Apache-2.0 License](LICENSE). Copyright 2026 Lakshitha Dananjaya (`devsoniclk`).
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests
+```
