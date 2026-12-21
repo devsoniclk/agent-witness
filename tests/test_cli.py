@@ -114,6 +114,63 @@ def test_cli_export_proof_and_verify_proof():
         Path(proof_path).unlink(missing_ok=True)
 
 
+def test_cli_verify_proof_checks_the_signature(tmp_path):
+    """A bundle rebuilt over a forger's own tree with the real signature
+    copied in passes Merkle membership, so verify-proof must also check the
+    signature, and --trusted-keys must pin the agent's key."""
+    from agent_witness.proof import export_proof_bundle
+
+    repo_root = Path(__file__).parent.parent
+
+    def run(*cli_args):
+        return subprocess.run(
+            [sys.executable, "-m", "agent_witness.cli", *cli_args],
+            cwd=str(repo_root), capture_output=True, text=True,
+            env={"PYTHONPATH": str(repo_root)},
+        )
+
+    signer = AgentSigner()
+    engine = WitnessEngine("proof-agent", "model-x", "prompt", signer=signer)
+    for i in range(4):
+        engine.record_step(StepType.THOUGHT, f"step {i}")
+    receipt = engine.finalize_receipt()
+    genuine = tmp_path / "genuine.json"
+    genuine.write_text(json.dumps(export_proof_bundle(receipt, 1).to_dict()))
+
+    forger = WitnessEngine("proof-agent", "model-x", "prompt")
+    for i in range(4):
+        forger.record_step(StepType.THOUGHT, "forged" if i == 1 else f"step {i}")
+    forged_bundle = export_proof_bundle(forger.finalize_receipt(), 1).to_dict()
+    forged_bundle["signature"] = receipt.signature
+    forged = tmp_path / "forged.json"
+    forged.write_text(json.dumps(forged_bundle))
+
+    res = run("verify-proof", str(genuine))
+    assert res.returncode == 0, res.stdout
+    assert "NOTE: signed with the key named in the bundle" in res.stdout
+
+    res = run("verify-proof", str(forged))
+    assert res.returncode == 1
+    assert "signature" in res.stdout.lower()
+
+    keys = tmp_path / "keys.json"
+    keys.write_text(json.dumps({"proof-agent": signer.pubkey_hex}))
+    res = run("verify-proof", str(genuine), "--trusted-keys", str(keys))
+    assert res.returncode == 0, res.stdout
+
+    keys.write_text(json.dumps({"proof-agent": AgentSigner().pubkey_hex}))
+    res = run("verify-proof", str(genuine), "--trusted-keys", str(keys))
+    assert res.returncode == 1
+
+    legacy_bundle = json.loads(genuine.read_text())
+    del legacy_bundle["system_prompt_hash"], legacy_bundle["step_count"]
+    legacy = tmp_path / "legacy.json"
+    legacy.write_text(json.dumps(legacy_bundle))
+    res = run("verify-proof", str(legacy))
+    assert res.returncode == 0, res.stdout
+    assert "only Merkle membership was checked" in res.stdout
+
+
 def test_cli_report_html():
     repo_root = Path(__file__).parent.parent
 

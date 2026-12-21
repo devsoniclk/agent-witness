@@ -49,6 +49,7 @@ def export_proof_bundle(receipt: WitnessReceipt, step_index: int) -> ProofBundle
 def verify_proof_bundle(
     bundle_data: Dict[str, Any],
     signer: Optional[AgentSigner] = None,
+    pubkey_hex: Optional[str] = None,
 ) -> Tuple[bool, str]:
     """
     Verifies a standalone ProofBundle:
@@ -57,9 +58,10 @@ def verify_proof_bundle(
     3. Checks that the proof's leaf_index and audit path directions match the
        disclosed step's position (and the tree shape, when step_count is present).
     4. Verifies the Merkle inclusion proof against merkle_root using RFC 6962 0x01 prefixes.
-    5. If a signer is provided, verifies the agent signature over the attested root.
-       Without a signer, only Merkle membership is checked: anyone can build a
-       bundle that passes against a root they chose themselves.
+    5. If a signer or ``pubkey_hex`` is provided, verifies the agent signature
+       over the attested root with that key. Without either, only Merkle
+       membership is checked: anyone can build a bundle that passes against a
+       root they chose themselves.
 
     Returns:
         (is_valid, reason)
@@ -140,15 +142,20 @@ def verify_proof_bundle(
         return False, f"Merkle inclusion proof verification failed against root {merkle_root}"
 
     # 5. Signature verification over the attested root
-    if signer is not None:
+    if signer is not None or pubkey_hex is not None:
         prompt_hash = bundle_data.get("system_prompt_hash")
         if not prompt_hash or not step_count:
             return False, "Bundle lacks system_prompt_hash/step_count needed to verify the signature"
         payload = (
             f"{bundle_data.get('agent_id', '')}:{bundle_data.get('model_id', '')}:"
             f"{prompt_hash}:{merkle_root}:{step_count}"
-        )
-        if not signer.verify(payload.encode("utf-8"), bundle_data.get("signature", "")):
+        ).encode("utf-8")
+        signature = bundle_data.get("signature", "")
+        if signer is not None:
+            sig_ok = signer.verify(payload, signature)
+        else:
+            sig_ok = AgentSigner.verify_with_pubkey(str(pubkey_hex), payload, signature)
+        if not sig_ok:
             return False, "Agent signature over the Merkle root is invalid"
 
     return True, f"Verified: Step #{step.index} is cryptographically bound to Merkle root {merkle_root}"
