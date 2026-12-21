@@ -161,3 +161,38 @@ def test_legacy_bundle_without_new_fields_still_verifies_membership():
     del bundle["step_count"]
     is_valid, reason = verify_proof_bundle(bundle)
     assert is_valid, reason
+
+
+def test_every_step_of_odd_sized_trees_verifies():
+    """The last step of a tree whose size is not a power of two moves up
+    without a sibling, so its audit path is shorter than the tree height."""
+    for steps in range(1, 12):
+        signer, receipt, _ = _signed_bundle(step_index=0, steps=steps)
+        for idx in range(steps):
+            bundle = export_proof_bundle(receipt, step_index=idx).to_dict()
+            is_valid, reason = verify_proof_bundle(bundle, signer=signer)
+            assert is_valid, f"step {idx} of {steps}: {reason}"
+
+
+def test_promoted_step_rejects_padded_or_flipped_path():
+    _, receipt, _ = _signed_bundle(step_index=0, steps=5)
+    bundle = export_proof_bundle(receipt, step_index=4).to_dict()
+    assert verify_proof_bundle(bundle)[0] is True
+
+    padded = export_proof_bundle(receipt, step_index=4).to_dict()
+    padded["merkle_proof"]["audit_path"].insert(0, {"direction": "right", "hash": "00" * 32})
+    assert verify_proof_bundle(padded)[0] is False
+
+    flipped = export_proof_bundle(receipt, step_index=4).to_dict()
+    flipped["merkle_proof"]["audit_path"][0]["direction"] = "right"
+    assert verify_proof_bundle(flipped)[0] is False
+
+
+def test_audit_path_directions_match_generated_proofs():
+    from agent_witness.merkle import MerkleTree, audit_path_directions
+
+    for size in range(1, 20):
+        tree = MerkleTree([f"leaf {i}".encode() for i in range(size)])
+        for idx in range(size):
+            path = tree.generate_proof(idx).audit_path
+            assert [p["direction"] for p in path] == audit_path_directions(idx, size)
