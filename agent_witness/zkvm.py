@@ -199,6 +199,14 @@ class ZKVMDeliberationEngine:
                 "expected": zkvm_receipt.journal_digest,
                 "computed": recomputed_digest,
             })
+            # The checks below read the decoded journal dict, so it must be
+            # the journal the digest commits to; otherwise anyone could edit
+            # merkle_root or status_code and keep the original bytes.
+            committed_journal = json.loads(raw_bytes.decode("utf-8"))
+            checks.append({
+                "check": "journal_matches_committed_bytes",
+                "passed": committed_journal == zkvm_receipt.journal,
+            })
         except Exception as e:
             return ZKVMVerificationReport(
                 is_valid=False,

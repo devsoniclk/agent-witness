@@ -96,3 +96,29 @@ def test_zkvm_disallowed_program_id_fails(sample_receipt):
         allowed_program_ids=["0x" + "f" * 64],
     )
     assert report.is_valid is False
+
+
+@pytest.mark.parametrize("field,value", [
+    ("status_code", 0),
+    ("merkle_root", "ab" * 32),
+    ("policy_digest", "cd" * 32),
+])
+def test_zkvm_journal_edit_without_touching_bytes_fails(sample_receipt, field, value):
+    """The verifier reads root, policy and status from the decoded journal,
+    so editing it while keeping the committed bytes and digest must fail."""
+    zk = ZKVMDeliberationEngine.generate_receipt(sample_receipt, status_code=1 if field == "status_code" else 0)
+    zk.journal = dict(zk.journal, **{field: value})
+
+    kwargs = {"expected_merkle_root": "ab" * 32} if field == "merkle_root" else {}
+    report = ZKVMDeliberationEngine.verify_receipt(zk, **kwargs)
+
+    assert report.is_valid is False
+    failed = [c["check"] for c in report.checks if not c["passed"]]
+    assert "journal_matches_committed_bytes" in failed
+
+
+def test_zkvm_receipt_survives_json_round_trip(sample_receipt):
+    zk = ZKVMDeliberationEngine.generate_receipt(sample_receipt)
+    loaded = ZKVMReceipt(**json.loads(json.dumps(zk.to_dict())))
+    report = ZKVMDeliberationEngine.verify_receipt(loaded, expected_merkle_root=sample_receipt.merkle_root)
+    assert report.is_valid, report.checks
