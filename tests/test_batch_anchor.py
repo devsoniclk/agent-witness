@@ -32,7 +32,7 @@ def test_batch_anchor_engine_lifecycle():
 
     # Check EVM calldata & Solana memo
     evm_calldata = batch_receipt.to_evm_calldata()
-    assert evm_calldata.startswith("0x23a6f44d")
+    assert evm_calldata.startswith("0x94a17ec4")
     assert batch_receipt.epoch_root in evm_calldata
 
     solana_memo = batch_receipt.to_solana_memo()
@@ -50,3 +50,19 @@ def test_batch_anchor_engine_lifecycle():
     tampered_rec = receipts[0].to_dict()
     tampered_rec["merkle_root"] = "f" * 64
     assert BatchAnchorEngine.verify_batch_inclusion(tampered_rec, proofs[0]) is False
+
+
+def test_evm_calldata_uses_the_real_function_selector():
+    """The selector must be the first 4 bytes of keccak256 of the signature,
+    or a contract implementing recordEpochRoot rejects the call."""
+    from agent_witness.eip712 import keccak256
+
+    engine = BatchAnchorEngine(epoch_id="epoch_selector")
+    engine.add_receipt({"merkle_root": "ab" * 32, "agent_id": "a", "step_count": 1, "timestamp": 1.0})
+    batch_receipt, _ = engine.build_batch()
+    calldata = batch_receipt.to_evm_calldata()
+
+    expected = keccak256(b"recordEpochRoot(bytes32,uint32,uint64)")[:4].hex()
+    assert expected == "94a17ec4"
+    assert calldata[:10] == "0x" + expected
+    assert len(calldata) == 2 + 8 + 3 * 64

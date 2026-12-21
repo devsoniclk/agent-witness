@@ -6,6 +6,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from .eip712 import keccak256
 from .merkle import audit_path_from_levels, build_levels, compute_parent_hash
 from .models import WitnessReceipt
 from .signer import AgentSigner
@@ -47,8 +48,7 @@ class EpochBatchReceipt:
         recordEpochRoot(bytes32 epochRoot, uint32 receiptCount, uint64 timestamp)
         Selector: keccak256("recordEpochRoot(bytes32,uint32,uint64)") -> first 4 bytes
         """
-        # compute selector
-        selector = "0x23a6f44d"  # Standard witness epoch anchor selector
+        selector = "0x" + keccak256(b"recordEpochRoot(bytes32,uint32,uint64)")[:4].hex()
         epoch_root_bytes = self.epoch_root.replace("0x", "").zfill(64)
         count_bytes = hex(self.receipt_count)[2:].zfill(64)
         ts_bytes = hex(int(self.timestamp))[2:].zfill(64)

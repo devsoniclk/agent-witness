@@ -7,6 +7,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from .eip712 import keccak256
 from .models import WitnessReceipt
 from .signer import AgentSigner
 
@@ -226,8 +227,7 @@ class MultiChainAnchorDispatcher:
 
         # Function selector for: anchorEpochRoot(bytes32,string,uint32,uint64)
         sig = "anchorEpochRoot(bytes32,string,uint32,uint64)"
-        # keccak256 or standard sha256 prefix for mock selector
-        selector = hashlib.sha256(sig.encode("utf-8")).hexdigest()[:8]
+        selector = keccak256(sig.encode("utf-8"))[:4].hex()
 
         root_clean = merkle_root.replace("0x", "").zfill(64)
         ts = int(time.time())
