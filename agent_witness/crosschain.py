@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import enum
-import hashlib
 import json
 import secrets
 import struct
@@ -9,6 +8,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from .eip712 import keccak256
 from .models import WitnessReceipt
 from .signer import AgentSigner
 
@@ -54,12 +54,13 @@ ETH_PRICE_USD = 3200.0
 
 
 def keccak256_hex(data: bytes) -> str:
-    """Computes standard sha256 as deterministic hash if eth-hash is unavailable."""
-    try:
-        from eth_hash.auto import keccak
-        return "0x" + keccak(data).hex()
-    except Exception:
-        return "0x" + hashlib.sha256(data).hexdigest()
+    """Returns the 0x-prefixed Keccak-256 digest of data.
+
+    Uses the bundled pure Python Keccak-256, so the result is the same on
+    every install instead of silently falling back to SHA-256 when the
+    optional eth-hash package is missing.
+    """
+    return "0x" + keccak256(data).hex()
 
 
 @dataclass

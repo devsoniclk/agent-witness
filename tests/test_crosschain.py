@@ -79,3 +79,13 @@ def test_estimate_fees_multiple_chains():
     arb_est = CrossChainAttestationDispatcher.estimate_fees("layerzero_v2", "arbitrum")
     assert eth_est["fee_usd"] > arb_est["fee_usd"]
     assert eth_est["dest_gas_wei"] > arb_est["dest_gas_wei"]
+
+
+def test_message_ids_are_keccak256_without_optional_packages():
+    """Message GUIDs and CCIP IDs are documented as keccak256. They must not
+    silently become SHA-256 when eth-hash is not installed, or the same
+    receipt gets different IDs on different machines."""
+    from agent_witness.crosschain import keccak256_hex
+
+    assert keccak256_hex(b"") == "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"
+    assert keccak256_hex(b"abc") == "0x4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45"
