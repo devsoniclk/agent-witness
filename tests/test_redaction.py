@@ -79,3 +79,24 @@ def test_redaction_tampered_leaf_hash_fails():
     is_valid, msg = RedactionEngine.verify_selective_disclosure(redacted, signer=signer)
     assert is_valid is False
     assert "does not match" in msg
+
+
+def test_pattern_redaction_covers_secrets_in_metadata_and_dict_content():
+    """Keyword arguments and dict content are stored in step metadata, and dict
+    content is JSON encoded, so the secret scan has to look at both forms."""
+    engine = WitnessEngine("agent-secrets", "gpt-4", "System Prompt")
+    engine.record_step(StepType.OBSERVATION, "Nothing secret here.")
+    engine.record_step(StepType.TOOL_CALL, "call billing api", api_key="abcdefgh12345678")
+    engine.record_step(StepType.TOOL_CALL, {"tool": "login", "password": "hunter2hunter2"})
+    receipt = engine.finalize_receipt()
+
+    redacted = RedactionEngine.redact_receipt(receipt)
+
+    assert redacted.redacted_step_indices == [1, 2]
+    dumped = json.dumps(redacted.to_dict())
+    assert "abcdefgh12345678" not in dumped
+    assert "hunter2hunter2" not in dumped
+    assert redacted.steps[0]["content"] == "Nothing secret here."
+
+    is_valid, msg = RedactionEngine.verify_selective_disclosure(redacted)
+    assert is_valid, msg

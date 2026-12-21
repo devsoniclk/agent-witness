@@ -69,8 +69,8 @@ class RedactionEngine:
 
     DEFAULT_SENSITIVE_PATTERNS = [
         r"(?i)bearer\s+[a-zA-Z0-9_\-\.]+",
-        r"(?i)(?:api_key|apikey|secret|password|token)\s*[:=]\s*['\"]?[a-zA-Z0-9_\-\.]{8,}['\"]?",
-        r"(?i)private_key\s*[:=]\s*['\"]?[a-zA-Z0-9_\-\.]{16,}['\"]?",
+        r"(?i)(?:api_key|apikey|secret|password|token)['\"]?\s*[:=]\s*['\"]?[a-zA-Z0-9_\-\.]{8,}['\"]?",
+        r"(?i)private_key['\"]?\s*[:=]\s*['\"]?[a-zA-Z0-9_\-\.]{16,}['\"]?",
         r"\b(?:sk|pk)_[a-zA-Z0-9]{24,}\b",
     ]
 
@@ -114,9 +114,14 @@ class RedactionEngine:
 
             original_leaf_hash = s["leaf_hash"]
             content = str(s.get("content", ""))
+            # Secrets passed as keyword arguments or dict content end up in
+            # metadata, so scan it too; redaction replaces it as a whole.
+            metadata_text = json.dumps(s.get("metadata", {}), sort_keys=True, default=str)
 
             # Check if index is explicitly targeted or matches sensitive regex
-            has_pattern_match = any(p.search(content) for p in compiled_patterns)
+            has_pattern_match = any(
+                p.search(content) or p.search(metadata_text) for p in compiled_patterns
+            )
             if idx in target_indices or has_pattern_match:
                 s["original_type"] = s.get("type")
                 s["content"] = f"[REDACTED: {redact_reason}]"
