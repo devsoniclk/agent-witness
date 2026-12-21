@@ -348,7 +348,7 @@ def test_cli_v050_commands():
         assert res_anc.returncode == 0
         assert "EPOCH BATCH MERKLE ANCHOR ENGINE" in res_anc.stdout
         assert "Epoch ID:           epoch_test_v5" in res_anc.stdout
-        assert "0x23a6f44d" in res_anc.stdout
+        assert "0x94a17ec4" in res_anc.stdout
         assert "AW:EPOCH:epoch_test_v5:" in res_anc.stdout
     finally:
         Path(rf_path).unlink(missing_ok=True)

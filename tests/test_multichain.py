@@ -94,3 +94,13 @@ def test_cross_chain_bundle_quorum():
     assert len(bundle.signature) > 0
 
     assert MultiChainAnchorDispatcher.verify_bundle_signature(bundle) is True
+
+
+def test_evm_anchor_calldata_uses_the_real_function_selector():
+    from agent_witness.eip712 import keccak256
+
+    dispatcher = MultiChainAnchorDispatcher()
+    payload = dispatcher.build_evm_anchor_payload("cd" * 32, "epoch_1", receipt_count=3)
+    expected = keccak256(b"anchorEpochRoot(bytes32,string,uint32,uint64)")[:4].hex()
+    assert payload.function_signature == "anchorEpochRoot(bytes32,string,uint32,uint64)"
+    assert payload.calldata_hex[:10] == "0x" + expected

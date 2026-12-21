@@ -208,7 +208,7 @@ def test_mcp_server_v050_tools(tmp_path):
     })
     assert anc_res["status"] == "anchored"
     assert anc_res["receipt_count"] == 1
-    assert anc_res["evm_calldata"].startswith("0x23a6f44d")
+    assert anc_res["evm_calldata"].startswith("0x94a17ec4")
     assert anc_res["solana_memo"].startswith("AW:EPOCH:epoch_alpha:")
     assert Path(anc_file).exists()
 
