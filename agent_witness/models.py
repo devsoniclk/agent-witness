@@ -3,7 +3,7 @@ from __future__ import annotations
 import enum
 import json
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from typing import Any, Dict, List, Optional
 
 
@@ -68,6 +68,17 @@ class WitnessReceipt:
     @property
     def receipt_id(self) -> str:
         return f"rcpt_{self.merkle_root[:16]}"
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "WitnessReceipt":
+        """Builds a receipt from a dict, ignoring keys it does not define.
+
+        A redacted receipt adds fields such as ``redacted_step_indices``; its
+        steps keep their ``is_redacted`` flags and preserved leaf hashes, so it
+        can still be inspected and verified as a receipt.
+        """
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in data.items() if k in known})
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

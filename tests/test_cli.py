@@ -589,3 +589,47 @@ def test_cli_v8_zkvm_crosschain_rollup():
         Path(rf_path).unlink(missing_ok=True)
         Path(zkvm_path).unlink(missing_ok=True)
         Path(batch_path).unlink(missing_ok=True)
+
+
+def test_cli_verify_audit_and_inspect_accept_redacted_receipts(tmp_path):
+    """`redact` writes extra fields; the commands that read receipts must
+    still verify its preserved leaf hashes instead of crashing."""
+    repo_root = Path(__file__).parent.parent
+    env = {"PYTHONPATH": str(repo_root)}
+
+    engine = WitnessEngine(agent_id="redact-agent", model_id="gpt-4o", system_prompt="p")
+    engine.record_step(StepType.OBSERVATION, "public observation")
+    engine.record_step(StepType.THOUGHT, "confidential reasoning")
+    engine.record_step(StepType.DECISION, "public decision")
+    src = tmp_path / "receipt.witness"
+    src.write_text(json.dumps(engine.finalize_receipt().to_dict()))
+    redacted = tmp_path / "redacted.json"
+
+    def run(*cli_args):
+        return subprocess.run(
+            [sys.executable, "-m", "agent_witness.cli", *cli_args],
+            cwd=str(repo_root), capture_output=True, text=True, env=env,
+        )
+
+    res = run("redact", str(src), "--steps", "1", "-o", str(redacted))
+    assert res.returncode == 0, res.stderr
+
+    res = run("verify", str(redacted))
+    assert res.returncode == 0, res.stderr
+    assert "VERIFIED: Merkle root" in res.stdout
+
+    res = run("audit", str(redacted), "--html", str(tmp_path / "dossier.html"))
+    assert res.returncode == 0, res.stderr
+    assert "PASS - CRYPTOGRAPHICALLY VALID" in res.stdout
+
+    res = run("inspect", str(redacted))
+    assert res.returncode == 0, res.stderr
+    assert "REDACTED" in res.stdout
+
+    # Tampering with a disclosed step of the redacted receipt is still caught.
+    data = json.loads(redacted.read_text())
+    data["steps"][2]["content"] = "forged decision"
+    redacted.write_text(json.dumps(data))
+    res = run("verify", str(redacted))
+    assert res.returncode == 1
+    assert "VERIFICATION FAILED" in res.stdout

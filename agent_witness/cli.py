@@ -326,7 +326,7 @@ def main() -> None:
     if args.command == "inspect":
         with open(args.receipt_file, "r", encoding="utf-8") as f:
             data = json.load(f)
-        receipt = WitnessReceipt(**data)
+        receipt = WitnessReceipt.from_dict(data)
         print("==================================================================")
         print(" AGENT WITNESS CRYPTOGRAPHIC RECEIPT")
         print("==================================================================")
@@ -361,7 +361,7 @@ def main() -> None:
     elif args.command == "verify":
         with open(args.receipt_file, "r", encoding="utf-8") as f:
             data = json.load(f)
-        receipt = WitnessReceipt(**data)
+        receipt = WitnessReceipt.from_dict(data)
         trusted, _weights = _load_trusted_keys(args.trusted_keys)
         report = verify_trajectory_integrity(receipt, trusted_pubkeys=trusted)
         if report.is_valid:
@@ -384,7 +384,7 @@ def main() -> None:
     elif args.command == "audit":
         with open(args.receipt_file, "r", encoding="utf-8") as f:
             data = json.load(f)
-        receipt = WitnessReceipt(**data)
+        receipt = WitnessReceipt.from_dict(data)
 
         log_inst = None
         if args.log_dir:
