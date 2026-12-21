@@ -98,14 +98,19 @@ class RevocationRegistry:
             self._load()
 
     def _load(self) -> None:
+        # Fail closed: treating an unreadable registry as empty would report
+        # revoked agents as active, and the next revoke() would overwrite the
+        # file and lose every earlier revocation.
         try:
-            with open(self.storage_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                for item in data.get("entries", []):
-                    entry = RevocationEntry.from_dict(item)
-                    self._entries[entry.target_identifier] = entry
-        except Exception:
-            pass
+            text = self.storage_path.read_text(encoding="utf-8")
+            if not text.strip():
+                return  # a newly created, empty file
+            data = json.loads(text)
+            entries = [RevocationEntry.from_dict(item) for item in data.get("entries", [])]
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
+            raise ValueError(f"Revocation registry {self.storage_path} could not be read: {e}") from e
+        for entry in entries:
+            self._entries[entry.target_identifier] = entry
 
     def _save(self) -> None:
         if not self.storage_path:
@@ -116,8 +121,18 @@ class RevocationRegistry:
             "updated_at": time.time(),
             "entries": [e.to_dict() for e in self._entries.values()],
         }
-        with open(self.storage_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
+        # Write to a temporary file and rename it over the registry, so a crash
+        # mid-write cannot leave a truncated file behind.
+        tmp_path = self.storage_path.with_name(f".{self.storage_path.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, self.storage_path)
+        finally:
+            if tmp_path.exists():
+                tmp_path.unlink()
 
     def revoke(
         self,
