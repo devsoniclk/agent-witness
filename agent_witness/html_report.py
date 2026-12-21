@@ -119,7 +119,7 @@ def render_html_report(
                 step_count=receipt.get("step_count", 0),
             )
         else:
-            receipt = WitnessReceipt(**receipt)
+            receipt = WitnessReceipt.from_dict(receipt)
 
     is_consensus = isinstance(receipt, ConsensusReceipt)
     is_bundle = isinstance(receipt, ProofBundle)
