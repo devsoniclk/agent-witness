@@ -70,3 +70,57 @@ def test_revocation_receipt_gate():
     active2, err2 = reg.verify_witness_receipt_active(receipt)
     assert active2 is False
     assert "revoked: ROGUE_BEHAVIOR" in err2
+
+
+def test_unreadable_registry_fails_closed(tmp_path):
+    """A corrupt or truncated registry must not load as an empty one: that
+    would report revoked agents as active and the next revoke() would
+    overwrite the file, losing every earlier revocation."""
+    reg_file = tmp_path / "revocations.json"
+    reg = RevocationRegistry(storage_path=reg_file)
+    reg.revoke("compromised-key", reason=RevocationReason.KEY_COMPROMISE)
+
+    good = reg_file.read_text()
+    reg_file.write_text(good[: len(good) // 2])  # simulate a truncated write
+
+    with pytest.raises(ValueError, match="could not be read"):
+        RevocationRegistry(storage_path=reg_file)
+    assert reg_file.read_text() == good[: len(good) // 2]
+
+
+def test_save_replaces_registry_without_leaving_temp_files(tmp_path):
+    reg_file = tmp_path / "revocations.json"
+    reg = RevocationRegistry(storage_path=reg_file)
+    reg.revoke("key-1")
+    reg.revoke("key-2")
+
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["revocations.json"]
+    reloaded = RevocationRegistry(storage_path=reg_file)
+    assert reloaded.is_revoked("key-1")[0] and reloaded.is_revoked("key-2")[0]
+
+
+def test_cli_check_refuses_unreadable_registry(tmp_path):
+    import json
+    import subprocess
+    import sys
+
+    repo_root = Path(__file__).parent.parent
+    reg_file = tmp_path / "revocations.json"
+    RevocationRegistry(storage_path=reg_file).revoke("compromised-key")
+    reg_file.write_text(reg_file.read_text()[:40])
+
+    res = subprocess.run(
+        [sys.executable, "-m", "agent_witness.cli", "revocation", "check", "compromised-key",
+         "--registry-file", str(reg_file)],
+        cwd=str(repo_root), capture_output=True, text=True, env={"PYTHONPATH": str(repo_root)},
+    )
+    assert res.returncode == 2
+    assert "could not be read" in res.stderr
+    assert "ACTIVE" not in res.stdout
+
+
+def test_empty_registry_file_loads_as_empty(tmp_path):
+    reg_file = tmp_path / "revocations.json"
+    reg_file.write_text("")
+    reg = RevocationRegistry(storage_path=reg_file)
+    assert reg.list_entries() == []

@@ -897,7 +897,11 @@ def main() -> None:
                 sys.exit(1)
 
     elif args.command == "revocation":
-        reg = RevocationRegistry(storage_path=args.registry_file)
+        try:
+            reg = RevocationRegistry(storage_path=args.registry_file)
+        except ValueError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(2)
 
         if args.rev_command == "revoke":
             entry = reg.revoke(
