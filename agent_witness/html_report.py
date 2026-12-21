@@ -46,7 +46,7 @@ def _generate_merkle_svg(steps: List[Dict[str, Any]], merkle_root: str) -> str:
 
     # Draw lines connecting leaves to root
     for i, lx in enumerate(leaf_xs):
-        st = steps[i].get("type", "observation")
+        st = str(steps[i].get("type", "observation"))
         c = _step_type_color(st)
         svg_elements.append(
             f'<line x1="{root_x}" y1="{root_y + 15}" x2="{lx}" y2="{leaf_y - 12}" stroke="{c}" stroke-width="1.5" stroke-dasharray="3,3" opacity="0.45" />'
@@ -62,13 +62,13 @@ def _generate_merkle_svg(steps: List[Dict[str, Any]], merkle_root: str) -> str:
 
     # Draw Leaf Nodes
     for i, (lx, s) in enumerate(zip(leaf_xs, steps)):
-        st = s.get("type", "observation").upper()
-        c = _step_type_color(s.get("type", "observation"))
+        st = html.escape(str(s.get("type", "observation")).upper())
+        c = _step_type_color(str(s.get("type", "observation")))
         svg_elements.append(
             f'<rect x="{lx - 45}" y="{leaf_y - 12}" width="90" height="26" rx="5" fill="#131722" stroke="{c}" stroke-width="1.5" />'
         )
         svg_elements.append(
-            f'<text x="{lx}" y="{leaf_y + 4}" fill="{c}" font-family="ui-monospace, monospace" font-size="10" font-weight="600" text-anchor="middle">#{s.get("index", i)} {st[:7]}</text>'
+            f'<text x="{lx}" y="{leaf_y + 4}" fill="{c}" font-family="ui-monospace, monospace" font-size="10" font-weight="600" text-anchor="middle">#{html.escape(str(s.get("index", i)))} {st[:7]}</text>'
         )
 
     return f'''
@@ -158,11 +158,14 @@ def render_html_report(
     step_rows = []
     for s in steps_data:
         idx = s.get("index", 0)
-        st = s.get("type", "observation")
+        idx_safe = f"{idx:02d}" if isinstance(idx, int) else html.escape(str(idx))
+        st = str(s.get("type", "observation"))
         c = _step_type_color(st)
+        st_safe = html.escape(st)
         content_safe = html.escape(str(s.get("content", "")))
-        leaf_hash = s.get("leaf_hash", "")
-        leaf_short = f"{leaf_hash[:10]}...{leaf_hash[-8:]}" if leaf_hash else "—"
+        leaf_hash = str(s.get("leaf_hash", ""))
+        leaf_short = html.escape(f"{leaf_hash[:10]}...{leaf_hash[-8:]}") if leaf_hash else "—"
+        leaf_hash = html.escape(leaf_hash)
 
         meta_str = ""
         if s.get("metadata"):
@@ -170,11 +173,11 @@ def render_html_report(
             meta_str = f"<pre style='margin:4px 0 0; font-size:11px; color:#94a3b8;'>{meta_json}</pre>"
 
         step_rows.append(f"""
-        <tr class="step-row" data-type="{st.lower()}">
-            <td style="padding:12px; font-family:ui-monospace, monospace; color:#94a3b8; width:50px;">#{idx:02d}</td>
+        <tr class="step-row" data-type="{st_safe.lower()}">
+            <td style="padding:12px; font-family:ui-monospace, monospace; color:#94a3b8; width:50px;">#{idx_safe}</td>
             <td style="padding:12px; width:130px;">
                 <span style="display:inline-block; padding:3px 8px; border-radius:4px; font-size:11px; font-weight:700; background:{c}22; color:{c}; border:1px solid {c}55;">
-                    {st.upper()}
+                    {st_safe.upper()}
                 </span>
             </td>
             <td style="padding:12px;">
@@ -197,11 +200,11 @@ def render_html_report(
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
                     <div style="font-weight:700; color:#f8fafc; font-size:14px;">{html.escape(att.agent_id)} <span style="font-size:11px; color:#94a3b8; font-weight:400;">({html.escape(att.role)})</span></div>
                     <span style="padding:2px 8px; border-radius:4px; font-size:11px; font-weight:700; background:{verdict_color}22; color:{verdict_color}; border:1px solid {verdict_color}55;">
-                        {att.verdict}
+                        {html.escape(str(att.verdict))}
                     </span>
                 </div>
                 <div style="font-size:12px; color:#94a3b8; margin-bottom:4px;">Model: <code style="color:#e2e8f0;">{html.escape(att.model_id)}</code></div>
-                <div style="font-size:11px; color:#64748b; font-family:ui-monospace, monospace;">Pubkey: {att.agent_pubkey[:24]}...</div>
+                <div style="font-size:11px; color:#64748b; font-family:ui-monospace, monospace;">Pubkey: {html.escape(str(att.agent_pubkey)[:24])}...</div>
                 {f'<div style="font-size:12px; color:#cbd5e1; margin-top:6px; font-style:italic;">"{html.escape(att.comments)}"</div>' if att.comments else ''}
             </div>
             """)
@@ -219,7 +222,7 @@ def render_html_report(
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{report_title}</title>
+    <title>{html.escape(report_title)}</title>
     <style>
         * {{ box-sizing: border-box; margin:0; padding:0; }}
         body {{
@@ -357,7 +360,7 @@ def render_html_report(
             </div>
             <div class="card">
                 <div class="card-label">Deliberation Steps</div>
-                <div class="card-value">{step_count} Verified Steps</div>
+                <div class="card-value">{html.escape(str(step_count))} Verified Steps</div>
             </div>
             <div class="card">
                 <div class="card-label">Attested Timestamp</div>
@@ -367,7 +370,7 @@ def render_html_report(
 
         <div class="card" style="margin-bottom:24px;">
             <div class="card-label">Cryptographic Action Merkle Root</div>
-            <div class="card-value mono" style="font-size:14px; margin-top:4px;">{merkle_root}</div>
+            <div class="card-value mono" style="font-size:14px; margin-top:4px;">{html.escape(str(merkle_root))}</div>
         </div>
 
         {consensus_section}

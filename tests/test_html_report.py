@@ -74,3 +74,51 @@ def test_html_report_file_export():
         assert receipt.agent_id in content
     finally:
         Path(out_path).unlink(missing_ok=True)
+
+
+def test_html_report_escapes_untrusted_receipt_fields():
+    """Receipts come from agents and are untrusted; nothing in them may be
+    able to inject markup or script into the offline dossier."""
+    import json as _json
+
+    engine = WitnessEngine("agent-xss", "model-x", "prompt")
+    engine.record_step(StepType.OBSERVATION, "obs")
+    engine.record_step(StepType.DECISION, "done")
+    data = _json.loads(_json.dumps(engine.finalize_receipt().to_dict()))
+    data["merkle_root"] = "<script>alert('root')</script>"
+    data["step_count"] = "<script>alert('count')</script>"
+    data["steps"][0]["type"] = "<img src=x onerror=alert('type')>"
+    data["steps"][1]["leaf_hash"] = '"><script>alert(\'leaf\')</script>'
+
+    html_out = render_html_report(data)
+
+    assert "<script>alert(" not in html_out
+    assert "<img src=x" not in html_out.lower()
+    assert "&lt;script&gt;alert(&#x27;root&#x27;)&lt;/script&gt;" in html_out
+
+
+def test_html_report_escapes_non_integer_step_index():
+    engine = WitnessEngine("agent-xss", "model-x", "prompt")
+    engine.record_step(StepType.OBSERVATION, "obs")
+    data = engine.finalize_receipt().to_dict()
+    data["steps"][0]["index"] = "<b>idx</b>"
+
+    html_out = render_html_report(data)
+
+    assert "<b>idx</b>" not in html_out
+    assert "&lt;b&gt;idx&lt;/b&gt;" in html_out
+
+
+def test_html_report_escapes_consensus_verdict_and_title():
+    from agent_witness.models import AgentAttestation, ConsensusReceipt
+
+    att = AgentAttestation(
+        agent_id="a1", agent_pubkey="<i>pk</i>", model_id="m", role="r",
+        verdict="<script>alert('v')</script>", timestamp=0.0, signature="s",
+    )
+    rec = ConsensusReceipt(version="1", trajectory_id="t", merkle_root="00" * 32,
+                           step_count=0, threshold=1, attestations=[att])
+    html_out = render_html_report(rec, title="</title><script>alert('t')</script>")
+
+    assert "<script>alert(" not in html_out
+    assert "<i>pk</i>" not in html_out
