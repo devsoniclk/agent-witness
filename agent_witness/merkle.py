@@ -61,6 +61,28 @@ def audit_path_from_levels(levels: List[List[bytes]], leaf_index: int) -> List[D
     return audit_path
 
 
+def audit_path_directions(leaf_index: int, tree_size: int) -> List[str]:
+    """Returns the sibling directions an audit path from build_levels must have.
+
+    A node without a sibling moves up a level unchanged and adds nothing to
+    the path, so the last leaf of a tree whose size is not a power of two has
+    a shorter path than the others. The result depends only on the leaf
+    index and the tree size, so a verifier can derive it independently.
+    """
+    if not 0 <= leaf_index < tree_size:
+        raise IndexError("Leaf index out of bounds")
+    directions: List[str] = []
+    idx, size = leaf_index, tree_size
+    while size > 1:
+        if idx % 2 == 1:
+            directions.append("left")
+        elif idx + 1 < size:
+            directions.append("right")
+        idx //= 2
+        size = (size + 1) // 2
+    return directions
+
+
 class MerkleTree:
     """
     Incremental cryptographic Merkle Tree for agent deliberation steps.

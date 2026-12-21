@@ -1,6 +1,6 @@
 import json
 from typing import Any, Dict, Optional, Tuple
-from .merkle import compute_leaf_hash, verify_merkle_proof
+from .merkle import audit_path_directions, compute_leaf_hash, verify_merkle_proof
 from .models import DeliberationStep, MerkleProof, ProofBundle, StepType, WitnessReceipt
 from .signer import AgentSigner
 
@@ -55,7 +55,7 @@ def verify_proof_bundle(
     1. Reconstructs canonical leaf hash for the disclosed step using RFC 6962 0x00 prefix.
     2. Validates that the reconstructed leaf hash matches disclosed_step['leaf_hash'].
     3. Checks that the proof's leaf_index and audit path directions match the
-       disclosed step's position (and the tree height, when step_count is present).
+       disclosed step's position (and the tree shape, when step_count is present).
     4. Verifies the Merkle inclusion proof against merkle_root using RFC 6962 0x01 prefixes.
     5. If a signer is provided, verifies the agent signature over the attested root.
        Without a signer, only Merkle membership is checked: anyone can build a
@@ -116,16 +116,24 @@ def verify_proof_bundle(
     if step_count:
         if not 0 <= step.index < step_count:
             return False, f"Disclosed step index {step.index} out of range for step_count {step_count}"
-        expected_depth = (step_count - 1).bit_length()
-        if len(merkle_proof.audit_path) != expected_depth:
-            return False, f"Audit path length {len(merkle_proof.audit_path)} != tree height {expected_depth}"
+        # The last step of a tree whose size is not a power of two has no
+        # sibling on some levels, so its path is shorter than the tree height.
+        expected_directions = audit_path_directions(step.index, step_count)
+        if len(merkle_proof.audit_path) != len(expected_directions):
+            return False, (
+                f"Audit path length {len(merkle_proof.audit_path)} != {len(expected_directions)} "
+                f"expected for step {step.index} of {step_count}"
+            )
+    else:
+        idx = merkle_proof.leaf_index
+        expected_directions = []
+        for _ in merkle_proof.audit_path:
+            expected_directions.append("left" if idx & 1 else "right")
+            idx >>= 1
 
-    idx = merkle_proof.leaf_index
-    for node in merkle_proof.audit_path:
-        expected_direction = "left" if idx & 1 else "right"
+    for node, expected_direction in zip(merkle_proof.audit_path, expected_directions):
         if node.get("direction") != expected_direction:
             return False, "Audit path directions do not match the disclosed step index"
-        idx >>= 1
 
     is_member = verify_merkle_proof(recorded_leaf_hash, merkle_proof, merkle_root)
     if not is_member:
