@@ -115,6 +115,14 @@ def test_proof_bundle_rejects_wrong_signer():
     assert "signature" in reason.lower()
 
 
+def test_proof_bundle_verifies_with_public_key_only():
+    signer, _, bundle = _signed_bundle()
+    assert verify_proof_bundle(bundle, pubkey_hex=signer.pubkey_hex)[0] is True
+    is_valid, reason = verify_proof_bundle(bundle, pubkey_hex=AgentSigner().pubkey_hex)
+    assert not is_valid
+    assert "signature" in reason.lower()
+
+
 def test_self_rooted_forgery_passes_membership_but_fails_signature():
     """An attacker can build a one-step tree with any content and its own root.
 
