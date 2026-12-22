@@ -66,3 +66,40 @@ def test_evm_calldata_uses_the_real_function_selector():
     assert expected == "94a17ec4"
     assert calldata[:10] == "0x" + expected
     assert len(calldata) == 2 + 8 + 3 * 64
+
+
+def _receipt_dict(i):
+    return {"merkle_root": f"{i:02x}" * 32, "agent_id": f"agent-{i}", "step_count": 1, "timestamp": 1.0}
+
+
+def test_batch_inclusion_checks_the_expected_epoch_root():
+    engine = BatchAnchorEngine(epoch_id="epoch_a")
+    receipts = [_receipt_dict(i) for i in range(3)]
+    for r in receipts:
+        engine.add_receipt(r)
+    batch, proofs = engine.build_batch()
+
+    for r, proof in zip(receipts, proofs):
+        assert BatchAnchorEngine.verify_batch_inclusion(r, proof, epoch_root=batch.epoch_root)
+        assert BatchAnchorEngine.verify_batch_inclusion(r, proof, epoch_root="0x" + batch.epoch_root.upper())
+
+    # A proof from another batch carries that batch's root.
+    other = BatchAnchorEngine(epoch_id="epoch_b")
+    outsider = _receipt_dict(9)
+    other.add_receipt(outsider)
+    other.add_receipt(_receipt_dict(8))
+    _, other_proofs = other.build_batch()
+    assert BatchAnchorEngine.verify_batch_inclusion(outsider, other_proofs[0])
+    assert not BatchAnchorEngine.verify_batch_inclusion(outsider, other_proofs[0], epoch_root=batch.epoch_root)
+
+    # So does a proof that simply names the receipt's own leaf as the root.
+    forged = BatchInclusionProof(
+        epoch_id="epoch_a",
+        epoch_root=BatchAnchorEngine._compute_receipt_leaf(outsider).hex(),
+        receipt_merkle_root=outsider["merkle_root"],
+        receipt_index=0,
+        total_receipts=1,
+        audit_path=[],
+        timestamp=0.0,
+    )
+    assert not BatchAnchorEngine.verify_batch_inclusion(outsider, forged, epoch_root=batch.epoch_root)
