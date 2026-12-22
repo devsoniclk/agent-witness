@@ -99,3 +99,39 @@ def test_async_witness_scope_context_manager():
         assert "Exiting async scope: subsecond_deliberation" in engine.steps[2].content
 
     asyncio.run(_run())
+
+
+def test_witness_action_records_tool_name_for_policy_and_scope_checks():
+    from agent_witness.delegation import DelegationDAGVerifier, create_delegation_grant
+    from agent_witness.policy import RequiredApprovalRule
+    from agent_witness.signer import AgentSigner
+
+    root, worker = AgentSigner(), AgentSigner()
+    engine = WitnessEngine(agent_id="worker", signer=worker)
+
+    @witness_action(engine)
+    def wire_payment(to: str, amount: int) -> str:
+        return "sent"
+
+    wire_payment("acct-1", amount=500)
+    receipt = engine.finalize()
+
+    assert receipt.steps[0]["metadata"]["tool_name"] == "wire_payment"
+
+    # The approval gate keys on tool_name, so a decorated call without a
+    # preceding decision must be flagged.
+    violations = RequiredApprovalRule(["wire_payment"]).evaluate(receipt)
+    assert [v.step_index for v in violations] == [0]
+
+    # A grant scoped to the tool must accept the decorated call.
+    grant = create_delegation_grant(
+        parent_signer=root,
+        parent_agent_id="root",
+        child_agent_id="worker",
+        child_pubkey=worker.pubkey_hex,
+        scope=["wire_payment"],
+    )
+    report = DelegationDAGVerifier.verify_lineage(
+        root_agent_id="root", grants=[grant], action_receipts=[receipt], root_pubkey=root.pubkey_hex
+    )
+    assert report.is_valid, report.violations
