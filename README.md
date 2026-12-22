@@ -289,6 +289,7 @@ Measured on Apple Silicon (M5 Air):
 - Uses RFC 6962 domain separation prefixes (`0x00` leaves, `0x01` internal nodes) to prevent second-preimage attacks.
 - Deliberation steps are encoded as a canonical JSON array (`["agent-witness/step/v2", index, type, content, metadata, timestamp_ms]`, sorted keys, no spaces), so separators inside content or metadata cannot make two different steps hash the same.
 - Trees follow RFC 6962 section 2.1 exactly: a node without a sibling moves up unchanged rather than being paired with itself, so `[a, b, c]` and `[a, b, c, c]` have different roots. The action tree, the streaming frontier, epoch batches and the revocation registry all build the same tree.
+- One exception: an action tree with no steps has root `SHA-256(0x00)`, not the RFC 6962 empty tree hash `SHA-256("")`. Zero step receipts are signed over that root, so it is kept to let existing receipts verify. The transparency log uses the RFC 6962 empty hash.
 - Redacted leaves preserve original canonical leaf hashes, preventing tree drift while maintaining total payload privacy.
 - Transparency log enforces tamper-evident append-only sequence checks and Signed Tree Heads.
 - Receipts, checkpoints, credentials, delegation grants and consensus votes are signed with Ed25519 (RFC 8032). `pubkey_hex` is the real public key, so anyone can check a signature with `verify_signature(pubkey_hex, message, signature_hex)` or `WitnessEngine.verify_receipt(receipt)` and no shared secret.
