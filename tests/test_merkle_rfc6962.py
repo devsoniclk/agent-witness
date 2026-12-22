@@ -81,3 +81,13 @@ def test_content_cannot_absorb_metadata_without_changing_leaf():
 def test_canonical_encoding_is_stable():
     step = _step("pay", {"b": 2, "a": "1"})
     assert step.to_canonical_bytes() == b'["agent-witness/step/v2",0,"tool_call","pay",{"a":"1","b":2},1000]'
+
+
+def test_empty_action_tree_root_is_documented_value():
+    # Zero step receipts are signed over this root, so it must not change.
+    assert MerkleTree([]).root_hex == hashlib.sha256(b"\x00").hexdigest()
+    assert _compute_merkle_root([]) == hashlib.sha256(b"").digest()
+    engine = WitnessEngine(agent_id="a", model_id="m", system_prompt="p")
+    receipt = engine.finalize_receipt()
+    assert receipt.merkle_root == hashlib.sha256(b"\x00").hexdigest()
+    assert WitnessEngine.verify_receipt(receipt)
