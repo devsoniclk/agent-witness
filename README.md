@@ -226,6 +226,8 @@ agent-witness delegate verify grants.json --root root-agent --root-pubkey <hex> 
 
 ## 7. Model Context Protocol (MCP) Tools
 
+Tools that take an `output_file` write only files with their own extension (`.json` or `.witness` for receipts, bundles and batches, `.html` or `.htm` for dossiers) and refuse to write through a symbolic link, since the path is chosen by the model.
+
 | Tool | Description |
 | :--- | :--- |
 | `witness_record_action` | Cryptographically record deliberation or tool action step (`observation`, `thought`, `tool_call`, `tool_result`, `decision`). |

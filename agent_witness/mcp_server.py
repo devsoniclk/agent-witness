@@ -45,6 +45,32 @@ from .crosschain import CrossChainAttestationDispatcher
 from .rollup import RollupBatchAggregator, RollupBatchReceipt, RollupInclusionProof
 
 
+_JSON_SUFFIXES = (".json", ".witness")
+_HTML_SUFFIXES = (".html", ".htm")
+
+
+def _output_path(out_file: Any, suffixes: tuple) -> Path:
+    """Checks an output path an agent asked a tool to write.
+
+    The path comes from the model, so a prompt injection could otherwise
+    point it at a shell profile or ``authorized_keys``. Only files with the
+    tool's own extensions are written, and never through a symbolic link.
+    """
+    p = Path(str(out_file))
+    if p.suffix.lower() not in suffixes:
+        raise ValueError(f"output_file must end in {' or '.join(suffixes)}")
+    if p.is_symlink():
+        raise ValueError("output_file must not be a symbolic link")
+    return p
+
+
+def _write_output(p: Path, text: str) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(p, flags, 0o644), "w", encoding="utf-8") as f:
+        f.write(text)
+
+
 class WitnessMCPServer:
     """
     Standard-compliant Model Context Protocol (MCP) stdio server for agent-witness.
@@ -115,7 +141,7 @@ class WitnessMCPServer:
                     "properties": {
                         "output_file": {
                             "type": "string",
-                            "description": "Optional file path to persist the signed WitnessReceipt JSON.",
+                            "description": "Optional file path to persist the signed WitnessReceipt JSON; must end in .json or .witness.",
                         },
                     },
                 },
@@ -166,7 +192,7 @@ class WitnessMCPServer:
                         },
                         "output_file": {
                             "type": "string",
-                            "description": "Optional path to save exported proof bundle JSON.",
+                            "description": "Optional path to save exported proof bundle JSON; must end in .json or .witness.",
                         },
                     },
                     "required": ["step_index"],
@@ -284,7 +310,7 @@ class WitnessMCPServer:
                         },
                         "output_file": {
                             "type": "string",
-                            "description": "Output path for the HTML report file.",
+                            "description": "Output path for the HTML report file; must end in .html or .htm.",
                         },
                     },
                     "required": ["output_file"],
@@ -311,7 +337,7 @@ class WitnessMCPServer:
                         },
                         "output_file": {
                             "type": "string",
-                            "description": "Optional file path to persist redacted receipt JSON.",
+                            "description": "Optional file path to persist redacted receipt JSON; must end in .json or .witness.",
                         },
                     },
                 },
@@ -355,7 +381,7 @@ class WitnessMCPServer:
                         },
                         "output_file": {
                             "type": "string",
-                            "description": "Optional path to save epoch batch receipt JSON.",
+                            "description": "Optional path to save epoch batch receipt JSON; must end in .json or .witness.",
                         },
                     },
                     "required": ["receipt_files"],
@@ -766,14 +792,13 @@ class WitnessMCPServer:
                 }
 
             elif tool_name == "witness_finalize_receipt":
+                out_file = arguments.get("output_file")
+                p = _output_path(out_file, _JSON_SUFFIXES) if out_file else None
                 receipt = self.engine.finalize_receipt()
                 self.last_receipt = receipt
 
-                out_file = arguments.get("output_file")
-                if out_file:
-                    p = Path(out_file)
-                    p.parent.mkdir(parents=True, exist_ok=True)
-                    p.write_text(json.dumps(receipt.to_dict(), indent=2), encoding="utf-8")
+                if p is not None:
+                    _write_output(p, json.dumps(receipt.to_dict(), indent=2))
 
                 return {
                     "status": "finalized",
@@ -816,12 +841,11 @@ class WitnessMCPServer:
                 if not receipt:
                     return {"error": "No receipt available to export proof. Finalize a session or provide receipt_file."}
 
-                bundle = export_proof_bundle(receipt, step_idx)
                 out_file = arguments.get("output_file")
-                if out_file:
-                    p = Path(out_file)
-                    p.parent.mkdir(parents=True, exist_ok=True)
-                    p.write_text(json.dumps(bundle.to_dict(), indent=2), encoding="utf-8")
+                p = _output_path(out_file, _JSON_SUFFIXES) if out_file else None
+                bundle = export_proof_bundle(receipt, step_idx)
+                if p is not None:
+                    _write_output(p, json.dumps(bundle.to_dict(), indent=2))
 
                 return {
                     "status": "exported",
@@ -946,11 +970,9 @@ class WitnessMCPServer:
                 if not receipt:
                     return {"error": "No receipt available to generate dossier. Finalize a session or provide receipt_file."}
 
-                out_file = str(arguments["output_file"])
+                p = _output_path(arguments["output_file"], _HTML_SUFFIXES)
                 html = render_html_report(receipt.to_dict())
-                p = Path(out_file)
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_text(html, encoding="utf-8")
+                _write_output(p, html)
 
                 return {
                     "status": "generated",
@@ -973,9 +995,7 @@ class WitnessMCPServer:
 
                 out_file = arguments.get("output_file")
                 if out_file:
-                    p = Path(out_file)
-                    p.parent.mkdir(parents=True, exist_ok=True)
-                    p.write_text(json.dumps(redacted_rec.to_dict(), indent=2), encoding="utf-8")
+                    _write_output(_output_path(out_file, _JSON_SUFFIXES), json.dumps(redacted_rec.to_dict(), indent=2))
 
                 return {
                     "status": "redacted",
@@ -1023,9 +1043,7 @@ class WitnessMCPServer:
 
                 out_file = arguments.get("output_file")
                 if out_file:
-                    p = Path(out_file)
-                    p.parent.mkdir(parents=True, exist_ok=True)
-                    p.write_text(json.dumps(batch_receipt.to_dict(), indent=2), encoding="utf-8")
+                    _write_output(_output_path(out_file, _JSON_SUFFIXES), json.dumps(batch_receipt.to_dict(), indent=2))
 
                 return {
                     "status": "anchored",
