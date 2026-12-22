@@ -1234,7 +1234,7 @@ def main() -> None:
                 with open(args.proof_file, "r", encoding="utf-8") as f:
                     pdata = json.load(f)
                 proof = RollupInclusionProof(**pdata)
-                proof_ok = RollupBatchAggregator.verify_inclusion_proof(proof)
+                proof_ok = RollupBatchAggregator.verify_inclusion_proof(proof, batch=batch)
             all_valid = batch_ok and proof_ok
             if args.json:
                 print(json.dumps({"is_valid": all_valid, "batch_signature_valid": batch_ok, "inclusion_proof_valid": proof_ok}, indent=2))

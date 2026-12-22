@@ -136,8 +136,21 @@ class RollupBatchAggregator:
         )
 
     @classmethod
-    def verify_inclusion_proof(cls, proof: RollupInclusionProof) -> bool:
-        """Verifies an inclusion proof against the batch's super Merkle root."""
+    def verify_inclusion_proof(
+        cls,
+        proof: RollupInclusionProof,
+        batch: RollupBatchReceipt | None = None,
+    ) -> bool:
+        """Verifies an inclusion proof against its super Merkle root.
+
+        Pass ``batch`` to also require that the proof was issued for that
+        batch. Without it, the proof is only checked against the root it
+        carries itself, which says nothing about any particular batch.
+        """
+        if batch is not None and (
+            proof.super_merkle_root != batch.super_merkle_root or proof.batch_id != batch.batch_id
+        ):
+            return False
         leaf_bytes = proof.receipt_merkle_root.encode("utf-8")
         leaf_hash = compute_leaf_hash(leaf_bytes)
         return verify_merkle_proof(
@@ -148,7 +161,16 @@ class RollupBatchAggregator:
 
     @classmethod
     def verify_batch_receipt(cls, batch: RollupBatchReceipt, signer: Optional[AgentSigner] = None) -> bool:
-        """Validates the cryptographic signature of the rollup batch."""
+        """Validates the rollup batch's signature and its list of receipt roots.
+
+        The signature covers the super Merkle root but not the list of
+        receipt roots, so the list is checked by rebuilding the root from it.
+        """
+        roots = batch.receipt_merkle_roots
+        if not roots or len(roots) != batch.receipt_count:
+            return False
+        if MerkleTree([r.encode("utf-8") for r in roots]).root_hex != batch.super_merkle_root:
+            return False
         canonical_bytes = batch.to_canonical_bytes()
         if signer is not None:
             return signer.verify(canonical_bytes, batch.batch_signature)

@@ -1452,7 +1452,7 @@ class WitnessMCPServer:
                 if "inclusion_proof" in arguments and arguments["inclusion_proof"]:
                     raw_proof = arguments["inclusion_proof"]
                     proof = RollupInclusionProof(**raw_proof) if isinstance(raw_proof, dict) else raw_proof
-                    incl_proof_ok = RollupBatchAggregator.verify_inclusion_proof(proof)
+                    incl_proof_ok = RollupBatchAggregator.verify_inclusion_proof(proof, batch=batch)
                 return {
                     "is_valid": batch_sig_ok and incl_proof_ok,
                     "batch_signature_valid": batch_sig_ok,
