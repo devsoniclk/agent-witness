@@ -135,7 +135,15 @@ class BatchAnchorEngine:
         cls,
         receipt: WitnessReceipt | Dict[str, Any],
         proof: BatchInclusionProof | Dict[str, Any],
+        epoch_root: Optional[str] = None,
     ) -> bool:
+        """Checks that the receipt is a leaf under an epoch root.
+
+        Pass ``epoch_root``, the root that was anchored on chain or taken from
+        a trusted EpochBatchReceipt. Without it the path is only checked
+        against the root the proof carries itself, which anyone can produce
+        for any receipt, so the result says nothing about a particular batch.
+        """
         r_dict = receipt.to_dict() if isinstance(receipt, WitnessReceipt) else receipt
         p_dict = proof.to_dict() if isinstance(proof, BatchInclusionProof) else proof
 
@@ -149,4 +157,6 @@ class BatchAnchorEngine:
             else:
                 curr = compute_parent_hash(curr, sibling)
 
+        if epoch_root is not None:
+            return curr.hex() == epoch_root.lower().removeprefix("0x")
         return curr.hex() == p_dict.get("epoch_root")

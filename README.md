@@ -159,6 +159,9 @@ batch_receipt, proofs = engine.build_batch()
 
 print("EVM Calldata:", batch_receipt.to_evm_calldata())
 print("Solana Memo:", batch_receipt.to_solana_memo())
+
+# Check a receipt against the root that was anchored, not the one the proof carries
+assert BatchAnchorEngine.verify_batch_inclusion(receipt_1, proofs[0], epoch_root=batch_receipt.epoch_root)
 ```
 
 ---
