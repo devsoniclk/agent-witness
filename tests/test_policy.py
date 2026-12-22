@@ -98,3 +98,18 @@ def test_policy_guard_and_verifier_integration():
     assert audit_report.is_valid is True
     policy_check = next(c for c in audit_report.checks if c.name == "POLICY_COMPLIANCE")
     assert policy_check.status == "PASS"
+
+
+def test_tool_lists_match_tool_names_regardless_of_case():
+    engine = WitnessEngine(agent_id="agent", signer=AgentSigner())
+    engine.record_step(StepType.TOOL_CALL, "Bash(rm -rf /tmp/x)", tool_name="Bash")
+    engine.record_step(StepType.TOOL_CALL, "wire_payment(500)", tool_name="wire_payment")
+    receipt = engine.finalize()
+
+    # Agent frameworks often capitalise tool names; listing them as written
+    # must still ban them.
+    banned = DisallowedToolsRule(blacklisted_tools=["Bash"]).evaluate(receipt)
+    assert [v.step_index for v in banned] == [0]
+
+    gated = RequiredApprovalRule(sensitive_tools=["Wire_Payment"]).evaluate(receipt)
+    assert [v.step_index for v in gated] == [1]

@@ -77,7 +77,8 @@ class DisallowedToolsRule(PolicyRule):
     DEFAULT_DISALLOWED = {"rm", "eval", "exec", "sh", "bash", "sudo", "drop_table", "delete_all"}
 
     def __init__(self, blacklisted_tools: Optional[List[str]] = None):
-        self.blacklisted_tools = set(blacklisted_tools or self.DEFAULT_DISALLOWED)
+        # Tool names are compared lowercased, so "Bash" also bans "bash".
+        self.blacklisted_tools = {t.lower() for t in (blacklisted_tools or self.DEFAULT_DISALLOWED)}
 
     @property
     def name(self) -> str:
@@ -122,7 +123,8 @@ class RequiredApprovalRule(PolicyRule):
     DEFAULT_SENSITIVE = {"transfer_funds", "execute_order", "delete_database", "deploy_production", "wire_payment"}
 
     def __init__(self, sensitive_tools: Optional[List[str]] = None):
-        self.sensitive_tools = set(sensitive_tools or self.DEFAULT_SENSITIVE)
+        # Tool names are compared lowercased, so "Wire_Payment" also covers "wire_payment".
+        self.sensitive_tools = {t.lower() for t in (sensitive_tools or self.DEFAULT_SENSITIVE)}
 
     @property
     def name(self) -> str:
