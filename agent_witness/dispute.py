@@ -13,6 +13,31 @@ from .policy import PolicyGuard
 from .receipt import WitnessEngine
 
 
+def _step_field(step: Any, name: str, default: Any = None) -> Any:
+    """Reads a field from a step, which a receipt holds as a dict."""
+    if isinstance(step, dict):
+        return step.get(name, default)
+    return getattr(step, name, default)
+
+
+def _step_cost(step: Any) -> float:
+    """Returns a step's cost_usd from its metadata or its JSON content."""
+    meta = _step_field(step, "metadata", {})
+    cost = meta.get("cost_usd") if isinstance(meta, dict) else None
+    if cost is None:
+        content = _step_field(step, "content", "")
+        if isinstance(content, str):
+            try:
+                content = json.loads(content)
+            except ValueError:
+                content = None
+        if isinstance(content, dict):
+            cost = content.get("cost_usd")
+    if isinstance(cost, bool) or not isinstance(cost, (int, float)):
+        return 0.0
+    return float(cost)
+
+
 class DisputeType(str, Enum):
     UNAUTHORIZED_TOOL = "unauthorized_tool"
     EXPIRED_DELEGATION = "expired_delegation"
@@ -213,8 +238,9 @@ class ArbitrationEngine:
                     audit_trail=audit_trail,
                 )
             for idx, step in enumerate(receipt.steps):
-                if step.timestamp > delegation_grant.expires_at:
-                    reason = f"Step {idx} executed at {step.timestamp} after grant expiration {delegation_grant.expires_at}."
+                step_ts = float(_step_field(step, "timestamp", 0.0))
+                if step_ts > delegation_grant.expires_at:
+                    reason = f"Step {idx} executed at {step_ts} after grant expiration {delegation_grant.expires_at}."
                     audit_trail.append(f"Violation detected: {reason}")
                     return cls._build_resolution(
                         claim_id=claim.claim_id,
@@ -246,11 +272,7 @@ class ArbitrationEngine:
                     reason="Delegation grant has no configured budget limit.",
                     audit_trail=audit_trail,
                 )
-            total_cost = sum(
-                float(step.content.get("cost_usd", 0.0))
-                for step in receipt.steps
-                if isinstance(step.content, dict) and isinstance(step.content.get("cost_usd"), (int, float))
-            )
+            total_cost = sum(_step_cost(step) for step in receipt.steps)
             if total_cost > delegation_grant.max_budget_usd:
                 reason = f"Total spend ${total_cost:.2f} exceeded authorized cap ${delegation_grant.max_budget_usd:.2f}."
                 audit_trail.append(f"Violation detected: {reason}")
@@ -285,7 +307,7 @@ class ArbitrationEngine:
                     audit_trail=audit_trail,
                 )
             rep = policy_guard.evaluate(receipt)
-            if not rep.passed:
+            if not rep.is_compliant:
                 reason = f"Policy guard detected {len(rep.violations)} violations: {'; '.join(v.rule_name for v in rep.violations)}"
                 audit_trail.append(f"Violation detected: {reason}")
                 return cls._build_resolution(
