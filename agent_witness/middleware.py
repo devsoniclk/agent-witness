@@ -34,7 +34,7 @@ def witness_action(
             @functools.wraps(func)
             async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
                 call_desc = f"{func_name}()"
-                call_meta: Dict[str, Any] = {"function": func_name}
+                call_meta: Dict[str, Any] = {"function": func_name, "tool_name": func_name}
 
                 if capture_args:
                     arg_str = ", ".join(
@@ -70,7 +70,7 @@ def witness_action(
             @functools.wraps(func)
             def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
                 call_desc = f"{func_name}()"
-                call_meta: Dict[str, Any] = {"function": func_name}
+                call_meta: Dict[str, Any] = {"function": func_name, "tool_name": func_name}
 
                 if capture_args:
                     arg_str = ", ".join(
