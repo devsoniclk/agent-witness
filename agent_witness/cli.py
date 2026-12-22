@@ -567,7 +567,7 @@ def main() -> None:
     elif args.command == "compliance":
         with open(args.receipt_file, "r", encoding="utf-8") as f:
             data = json.load(f)
-        receipt = WitnessReceipt(**data)
+        receipt = WitnessReceipt.from_dict(data)
         detector = ComplianceAnomalyDetector(
             max_velocity_per_min=args.max_velocity,
             max_cumulative_value=args.max_value,
@@ -596,7 +596,7 @@ def main() -> None:
     elif args.command == "export-proof":
         with open(args.receipt_file, "r", encoding="utf-8") as f:
             data = json.load(f)
-        receipt = WitnessReceipt(**data)
+        receipt = WitnessReceipt.from_dict(data)
         bundle = export_proof_bundle(receipt, args.step)
         bundle_json = json.dumps(bundle.to_dict(), indent=2)
 
@@ -767,7 +767,7 @@ def main() -> None:
         if args.log_command == "append":
             with open(args.receipt_file, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            receipt = WitnessReceipt(**data)
+            receipt = WitnessReceipt.from_dict(data)
             record = log.append_receipt(receipt)
             print(f"Receipt appended to transparency log at index #{record.log_index}")
             print(f"Log Size: {log.tree_size} | Entry Hash: {record.entry_hash}")
@@ -851,7 +851,7 @@ def main() -> None:
         if args.zk_command == "prove":
             with open(args.receipt_file, "r", encoding="utf-8") as f:
                 rdata = json.load(f)
-            receipt = WitnessReceipt(**rdata)
+            receipt = WitnessReceipt.from_dict(rdata)
 
             tools = [t.strip() for t in args.allowed_tools.split(",")] if args.allowed_tools else None
             models = [m.strip() for m in args.allowed_models.split(",")] if args.allowed_models else None
@@ -989,7 +989,7 @@ def main() -> None:
             if args.receipt_file:
                 with open(args.receipt_file, "r", encoding="utf-8") as f:
                     rdata = json.load(f)
-                receipts = [WitnessReceipt(**rdata)]
+                receipts = [WitnessReceipt.from_dict(rdata)]
             report = DelegationDAGVerifier.verify_lineage(
                 root_agent_id=args.root,
                 grants=grants,
@@ -1019,7 +1019,7 @@ def main() -> None:
     elif args.command == "blind":
         with open(args.receipt_file, "r", encoding="utf-8") as f:
             data = json.load(f)
-        receipt = WitnessReceipt(**data)
+        receipt = WitnessReceipt.from_dict(data)
         keys = [k.strip() for k in args.keys.split(",")]
         blinded, salts = BlindedAttestationEngine.blind_receipt(receipt, sensitive_keys=keys)
         out_data = {
@@ -1046,7 +1046,7 @@ def main() -> None:
     elif args.command == "dispute":
         with open(args.receipt_file, "r", encoding="utf-8") as f:
             data = json.load(f)
-        receipt = WitnessReceipt(**data)
+        receipt = WitnessReceipt.from_dict(data)
         grant = None
         if args.grant_file:
             with open(args.grant_file, "r", encoding="utf-8") as f:
@@ -1088,7 +1088,7 @@ def main() -> None:
                 sys.exit(1)
             with open(args.receipt_file, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            receipt = WitnessReceipt(**data)
+            receipt = WitnessReceipt.from_dict(data)
             zk_rcpt = ZKVMDeliberationEngine.generate_receipt(
                 receipt=receipt,
                 zkvm_system=args.system,
@@ -1169,7 +1169,7 @@ def main() -> None:
                 sys.exit(1)
             with open(args.receipt_file, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            receipt = WitnessReceipt(**data)
+            receipt = WitnessReceipt.from_dict(data)
             disp = CrossChainAttestationDispatcher.dispatch(
                 receipt=receipt,
                 protocol=args.protocol,
@@ -1200,7 +1200,7 @@ def main() -> None:
             receipts: List[WitnessReceipt] = []
             for rf in args.receipt_files:
                 with open(rf, "r", encoding="utf-8") as f:
-                    receipts.append(WitnessReceipt(**json.load(f)))
+                    receipts.append(WitnessReceipt.from_dict(json.load(f)))
             batch_rcpt, super_tree = RollupBatchAggregator.aggregate(receipts)
             out_dict = batch_rcpt.to_dict()
             if args.output:

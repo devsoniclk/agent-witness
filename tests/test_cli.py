@@ -690,3 +690,45 @@ def test_cli_verify_audit_and_inspect_accept_redacted_receipts(tmp_path):
     res = run("verify", str(redacted))
     assert res.returncode == 1
     assert "VERIFICATION FAILED" in res.stdout
+
+
+def test_cli_commands_that_load_receipts_accept_redacted_receipts(tmp_path):
+    """Every command that reads a receipt file must take the output of
+    `redact`, not only verify, audit and inspect."""
+    repo_root = Path(__file__).parent.parent
+    env = {"PYTHONPATH": str(repo_root)}
+
+    engine = WitnessEngine(agent_id="redact-agent", model_id="gpt-4o", system_prompt="p")
+    engine.record_step(StepType.OBSERVATION, "public observation")
+    engine.record_step(StepType.THOUGHT, "confidential reasoning")
+    engine.record_step(StepType.DECISION, "public decision")
+    src = tmp_path / "receipt.witness"
+    src.write_text(json.dumps(engine.finalize_receipt().to_dict()))
+    redacted = tmp_path / "redacted.json"
+
+    def run(*cli_args):
+        return subprocess.run(
+            [sys.executable, "-m", "agent_witness.cli", *cli_args],
+            cwd=str(tmp_path), capture_output=True, text=True, env=env, check=False,
+        )
+
+    res = run("redact", str(src), "--steps", "1", "-o", str(redacted))
+    assert res.returncode == 0, res.stderr
+
+    commands = [
+        ("log", "append", str(redacted), "--log-dir", str(tmp_path / "log")),
+        ("compliance", str(redacted)),
+        ("export-proof", str(redacted), "--step", "0", "-o", str(tmp_path / "proof.json")),
+        ("zk", "prove", str(redacted)),
+        ("blind", str(redacted), "--keys", "amount"),
+        ("dispute", str(redacted), "--target", "redact-agent", "--type", "ungrounded_action"),
+        ("zkvm", "generate", "--receipt-file", str(redacted), "-o", str(tmp_path / "zkvm.json")),
+        ("crosschain", "dispatch", "--receipt-file", str(redacted),
+         "--protocol", "layerzero_v2", "--dst-chain", "arbitrum"),
+        ("rollup", "aggregate", "--receipt-files", str(redacted), str(src),
+         "-o", str(tmp_path / "rollup.json")),
+    ]
+    for cli_args in commands:
+        res = run(*cli_args)
+        assert "Traceback" not in res.stderr, (cli_args, res.stderr)
+        assert res.returncode == 0, (cli_args, res.stdout, res.stderr)
