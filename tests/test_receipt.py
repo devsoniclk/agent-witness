@@ -1,3 +1,5 @@
+import pytest
+
 from agent_witness.models import StepType
 from agent_witness.receipt import WitnessEngine
 from agent_witness.signer import AgentSigner
@@ -43,3 +45,33 @@ def test_witness_engine_tamper_signature_fails():
 
     # Re-verification must fail because reconstructed Merkle root won't match signature
     assert not WitnessEngine.verify_receipt(receipt, signer)
+
+
+def test_metadata_with_mixed_key_types_finalizes_and_survives_json():
+    import json as _json
+    from agent_witness.models import WitnessReceipt as _Receipt
+
+    engine = WitnessEngine(agent_id="a", model_id="m", system_prompt="p")
+    engine.record_step(StepType.TOOL_CALL, "call", metadata={1: "a", "b": 2})
+    engine.record_step(StepType.TOOL_RESULT, {"rows": {2: "x", 10: "y"}})
+    receipt = engine.finalize_receipt()
+
+    stored = _Receipt.from_dict(_json.loads(_json.dumps(receipt.to_dict())))
+    assert WitnessEngine.verify_receipt(stored)
+
+
+def test_int_keyed_metadata_verifies_after_saving():
+    import json as _json
+    from agent_witness.models import WitnessReceipt as _Receipt
+
+    engine = WitnessEngine(agent_id="a", model_id="m", system_prompt="p")
+    engine.record_step(StepType.TOOL_CALL, "call", metadata={2: "a", 10: "b"})
+    receipt = engine.finalize_receipt()
+    stored = _Receipt.from_dict(_json.loads(_json.dumps(receipt.to_dict())))
+    assert WitnessEngine.verify_receipt(stored)
+
+
+def test_metadata_keys_colliding_as_strings_are_rejected():
+    engine = WitnessEngine(agent_id="a", model_id="m", system_prompt="p")
+    with pytest.raises(ValueError):
+        engine.record_step(StepType.TOOL_CALL, "call", metadata={1: "a", "1": "b"})

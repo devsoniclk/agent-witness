@@ -7,6 +7,29 @@ from dataclasses import asdict, dataclass, field, fields
 from typing import Any, Dict, List, Optional
 
 
+def _reject_duplicate_keys(pairs: List[Any]) -> Dict[str, Any]:
+    result: Dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Metadata has two keys that both encode as {key!r}")
+        result[key] = value
+    return result
+
+
+def to_json_value(value: Any) -> Any:
+    """Returns ``value`` as it reads back after a JSON round trip.
+
+    Receipts are stored as JSON, which turns every dict key into a string.
+    Hashing the stored form keeps a leaf hash the same before and after a
+    receipt is saved, and lets keys of mixed types (``{1: "a", "b": 2}``)
+    be sorted at all. Keys that collide once stringified are rejected.
+    """
+    return json.loads(
+        json.dumps(value, ensure_ascii=False, default=str),
+        object_pairs_hook=_reject_duplicate_keys,
+    )
+
+
 class StepType(str, enum.Enum):
     OBSERVATION = "observation"
     THOUGHT = "thought"
@@ -33,7 +56,7 @@ class DeliberationStep:
         """
         canonical = json.dumps(
             ["agent-witness/step/v2", self.index, self.step_type.value, self.content,
-             self.metadata, int(self.timestamp * 1000)],
+             to_json_value(self.metadata), int(self.timestamp * 1000)],
             sort_keys=True,
             separators=(",", ":"),
             ensure_ascii=False,
