@@ -101,3 +101,10 @@ def test_layerzero_options_match_options_builder_encoding(sample_receipt):
         gas_limit=200000,
     )
     assert payload.options_hex == "0x00030100110100000000000000000000000000030d40"
+
+
+def test_ccip_selectors_are_mainnet_chains():
+    # Every other entry, like the LayerZero endpoint IDs, is a mainnet chain.
+    # 3478487238524512106 is Arbitrum Sepolia; Arbitrum One is below.
+    assert CCIP_CHAIN_SELECTORS["arbitrum"] == "4949039107694359620"
+    assert CCIP_CHAIN_SELECTORS["ethereum"] == "5009297550715157269"
