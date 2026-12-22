@@ -27,7 +27,7 @@ from .policy import (
     RequiredApprovalRule,
     StepRepetitionRule,
 )
-from .proof import export_proof_bundle, verify_proof_bundle
+from .proof import check_proof_bundle, export_proof_bundle
 from .receipt import WitnessEngine
 from .redaction import RedactionEngine
 from .revocation import RevocationReason, RevocationRegistry
@@ -612,32 +612,14 @@ def main() -> None:
             bundle_data = json.load(f)
 
         trusted, _weights = _load_trusted_keys(args.trusted_keys)
-        agent_id = bundle_data.get("agent_id", "")
-        signed_fields = bool(bundle_data.get("system_prompt_hash") and bundle_data.get("step_count"))
-        note = None
-        if trusted is not None:
-            pinned = trusted.get(agent_id)
-            if not pinned:
-                is_valid, reason = False, f"Agent {agent_id!r} is not in the trusted key set."
-            elif bundle_data.get("agent_pubkey") and bundle_data["agent_pubkey"].lower() != pinned.lower():
-                is_valid, reason = False, f"Bundle names a different key than the trusted key for {agent_id!r}."
-            else:
-                is_valid, reason = verify_proof_bundle(bundle_data, pubkey_hex=pinned)
-        elif signed_fields:
-            # Check the signature at least against the key the bundle names, so
-            # a bundle with an altered root or a copied signature is rejected.
-            is_valid, reason = verify_proof_bundle(bundle_data, pubkey_hex=bundle_data.get("agent_pubkey", ""))
-            note = "NOTE: signed with the key named in the bundle itself. Use --trusted-keys to check it is the agent's key."
-        else:
-            is_valid, reason = verify_proof_bundle(bundle_data)
-            note = "NOTE: legacy bundle without system_prompt_hash/step_count; only Merkle membership was checked, not the signature."
+        is_valid, reason, note = check_proof_bundle(bundle_data, trusted_pubkeys=trusted)
         if is_valid:
             print("==================================================================")
             print(" PROOF VERIFICATION: SUCCESS")
             print("==================================================================")
             print(reason)
             if note:
-                print(note)
+                print(f"NOTE: {note}")
             print(f"Disclosed Step:     #{bundle_data['disclosed_step']['index']} [{bundle_data['disclosed_step']['type'].upper()}]")
             print(f"Step Content:       {bundle_data['disclosed_step']['content']}")
             print(f"Merkle Root:        {bundle_data['merkle_root']}")

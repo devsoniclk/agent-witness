@@ -159,3 +159,45 @@ def verify_proof_bundle(
             return False, "Agent signature over the Merkle root is invalid"
 
     return True, f"Verified: Step #{step.index} is cryptographically bound to Merkle root {merkle_root}"
+
+
+def check_proof_bundle(
+    bundle_data: Dict[str, Any],
+    trusted_pubkeys: Optional[Dict[str, str]] = None,
+) -> Tuple[bool, str, Optional[str]]:
+    """
+    Verifies a proof bundle including its agent signature, the way the
+    ``verify-proof`` command and the ``witness_verify_proof`` MCP tool do.
+
+    With ``trusted_pubkeys`` (agent ID to public key hex) the bundle must be
+    signed with the key listed for its agent. Without it the signature is
+    checked against the key the bundle names. Legacy bundles that lack
+    ``system_prompt_hash``/``step_count`` can only be checked for Merkle
+    membership.
+
+    Returns:
+        (is_valid, reason, note) where ``note`` says what was not checked.
+    """
+    agent_id = bundle_data.get("agent_id", "")
+    signed_fields = bool(bundle_data.get("system_prompt_hash") and bundle_data.get("step_count"))
+    if trusted_pubkeys is not None:
+        pinned = trusted_pubkeys.get(agent_id)
+        if not pinned:
+            return False, f"Agent {agent_id!r} is not in the trusted key set.", None
+        if bundle_data.get("agent_pubkey") and bundle_data["agent_pubkey"].lower() != pinned.lower():
+            return False, f"Bundle names a different key than the trusted key for {agent_id!r}.", None
+        is_valid, reason = verify_proof_bundle(bundle_data, pubkey_hex=pinned)
+        return is_valid, reason, None
+    if signed_fields:
+        # Check the signature at least against the key the bundle names, so
+        # a bundle with an altered root or a copied signature is rejected.
+        is_valid, reason = verify_proof_bundle(bundle_data, pubkey_hex=bundle_data.get("agent_pubkey", ""))
+        return is_valid, reason, (
+            "signed with the key named in the bundle itself. "
+            "Pin the agent's key (--trusted-keys, or trusted_pubkeys over MCP) to check it."
+        )
+    is_valid, reason = verify_proof_bundle(bundle_data)
+    return is_valid, reason, (
+        "legacy bundle without system_prompt_hash/step_count; "
+        "only Merkle membership was checked, not the signature."
+    )

@@ -32,7 +32,7 @@ from .policy import (
     RequiredApprovalRule,
     StepRepetitionRule,
 )
-from .proof import export_proof_bundle, verify_proof_bundle
+from .proof import check_proof_bundle, export_proof_bundle
 from .receipt import WitnessEngine
 from .redaction import RedactionEngine
 from .revocation import RevocationReason, RevocationRegistry
@@ -211,6 +211,11 @@ class WitnessMCPServer:
                         "proof_file": {
                             "type": "string",
                             "description": "Path to proof bundle JSON file.",
+                        },
+                        "trusted_pubkeys": {
+                            "type": "object",
+                            "description": "Optional map of agent ID to trusted Ed25519 public key hex. The bundle must be signed with the key listed for its agent; without it the signature is checked against the key the bundle names.",
+                            "additionalProperties": {"type": "string"},
                         },
                     },
                 },
@@ -867,11 +872,18 @@ class WitnessMCPServer:
                 if not bundle_data:
                     return {"error": "Must provide proof_bundle or valid proof_file."}
 
-                is_valid, reason = verify_proof_bundle(bundle_data)
+                trusted_pubkeys = arguments.get("trusted_pubkeys")
+                if trusted_pubkeys is not None and not (
+                    isinstance(trusted_pubkeys, dict)
+                    and all(isinstance(k, str) and isinstance(v, str) for k, v in trusted_pubkeys.items())
+                ):
+                    return {"error": "trusted_pubkeys must map agent IDs to public key hex strings."}
+                is_valid, reason, note = check_proof_bundle(bundle_data, trusted_pubkeys=trusted_pubkeys)
                 disclosed = bundle_data.get("disclosed_step", {})
                 return {
                     "is_valid": is_valid,
                     "reason": reason,
+                    "note": note,
                     "merkle_root": bundle_data.get("merkle_root"),
                     "disclosed_step": disclosed,
                     "disclosed_step_index": disclosed.get("index", 0),
