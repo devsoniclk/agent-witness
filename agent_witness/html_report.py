@@ -9,6 +9,26 @@ from typing import Any, Dict, List, Optional, Union
 from .merkle import MerkleTree, compute_leaf_hash
 from .models import ConsensusReceipt, DeliberationStep, ProofBundle, StepType, WitnessReceipt
 
+_FAILED_BADGE = "VERIFICATION FAILED"
+_FAILED_COLOR = "#ef4444"
+
+
+def _receipt_verifies(receipt: Union[WitnessReceipt, ProofBundle, ConsensusReceipt]) -> bool:
+    """Run the matching verifier so the badge states what was actually checked."""
+    from .consensus import verify_consensus_receipt
+    from .proof import verify_proof_bundle
+    from .verifier import verify_trajectory_integrity
+
+    try:
+        if isinstance(receipt, ConsensusReceipt):
+            return verify_consensus_receipt(receipt)[0]
+        if isinstance(receipt, ProofBundle):
+            ok, _reason = verify_proof_bundle(receipt.to_dict(), pubkey_hex=receipt.agent_pubkey)
+            return ok
+        return verify_trajectory_integrity(receipt).is_valid
+    except Exception:
+        return False
+
 
 def _step_type_color(step_type: str) -> str:
     mapping = {
@@ -123,6 +143,7 @@ def render_html_report(
 
     is_consensus = isinstance(receipt, ConsensusReceipt)
     is_bundle = isinstance(receipt, ProofBundle)
+    verified = _receipt_verifies(receipt)
 
     if is_consensus:
         merkle_root = receipt.merkle_root
@@ -151,6 +172,10 @@ def render_html_report(
         status_badge = "CRYPTOGRAPHICALLY ATTESTED"
         status_color = "#10b981"
         steps_data = receipt.steps
+
+    if not verified:
+        status_badge = _FAILED_BADGE
+        status_color = _FAILED_COLOR
 
     merkle_svg = _generate_merkle_svg(steps_data, merkle_root) if steps_data else ""
 

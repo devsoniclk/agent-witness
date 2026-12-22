@@ -122,3 +122,44 @@ def test_html_report_escapes_consensus_verdict_and_title():
 
     assert "<script>alert(" not in html_out
     assert "<i>pk</i>" not in html_out
+
+
+def test_html_report_badge_reflects_failed_verification():
+    receipt = _build_receipt()
+    data = receipt.to_dict()
+    data["steps"][1]["content"] = "Evaluating a different route"
+
+    html_out = render_html_report(data)
+    assert "CRYPTOGRAPHICALLY ATTESTED" not in html_out
+    assert "VERIFICATION FAILED" in html_out
+
+    assert "CRYPTOGRAPHICALLY ATTESTED" in render_html_report(receipt)
+
+
+def test_html_report_bundle_badge_checks_signature():
+    receipt = _build_receipt()
+    bundle = export_proof_bundle(receipt, step_index=2).to_dict()
+    bundle["signature"] = "00" * 64
+
+    html_out = render_html_report(bundle)
+    assert "SELECTIVE DISCLOSURE VERIFIED" not in html_out
+    assert "VERIFICATION FAILED" in html_out
+
+
+def test_html_report_consensus_badge_needs_quorum():
+    receipt = _build_receipt()
+    engine = MultiAgentConsensusEngine.from_receipt(receipt, threshold=2)
+    engine.add_attestation(AgentSigner(), "subagent-alpha", "gpt-4o", "AUDITOR", verdict="APPROVE")
+    con_receipt = engine.finalize()
+
+    html_out = render_html_report(con_receipt)
+    assert "CONSENSUS VERIFIED" not in html_out
+    assert "VERIFICATION FAILED" in html_out
+
+
+def test_html_report_redacted_receipt_still_verifies():
+    from agent_witness.redaction import RedactionEngine
+
+    receipt = _build_receipt()
+    redacted = RedactionEngine.redact_receipt(receipt, redact_steps=[1]).to_dict()
+    assert "CRYPTOGRAPHICALLY ATTESTED" in render_html_report(redacted)
