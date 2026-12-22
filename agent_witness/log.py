@@ -188,6 +188,8 @@ class TransparencyLog:
     def get_inclusion_proof(self, log_index: int, tree_size: Optional[int] = None) -> LogInclusionProof:
         """Generates an audit inclusion proof for an entry index at a specified tree size."""
         size = self.tree_size if tree_size is None else tree_size
+        if size < 0 or size > self.tree_size:
+            raise ValueError(f"Invalid tree_size {size} (current size is {self.tree_size})")
         if log_index < 0 or log_index >= size:
             raise IndexError(f"Index {log_index} out of bounds for tree size {size}")
 
