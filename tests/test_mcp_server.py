@@ -295,3 +295,29 @@ def test_mcp_verify_proof_checks_the_signature(tmp_path):
     res = call({"proof_bundle": legacy})
     assert res["is_valid"] is True
     assert "only Merkle membership" in res["note"]
+
+
+def test_mcp_tools_accept_redacted_receipt_files(tmp_path):
+    server = WitnessMCPServer(log_dir=str(tmp_path / ".witness_log"))
+    server.handle_call_tool("witness_record_action", {"step_type": "observation", "content": "public"})
+    server.handle_call_tool("witness_record_action", {"step_type": "thought", "content": "private"})
+    rec_file = str(tmp_path / "receipt.json")
+    server.handle_call_tool("witness_finalize_receipt", {"output_file": rec_file})
+    red_file = str(tmp_path / "redacted.json")
+    red_res = server.handle_call_tool("witness_redact_receipt", {
+        "receipt_file": rec_file,
+        "redact_steps": [1],
+        "output_file": red_file,
+    })
+    assert red_res["status"] == "redacted"
+
+    pol_res = server.handle_call_tool("witness_evaluate_policy", {"receipt_file": red_file, "max_steps": 50})
+    assert "error" not in pol_res, pol_res
+    assert pol_res["is_compliant"] is True
+
+    inline = json.loads(Path(red_file).read_text(encoding="utf-8"))
+    audit_res = server.handle_call_tool("witness_audit_trajectory", {"receipt": inline})
+    assert "error" not in audit_res, audit_res
+
+    roll_res = server.handle_call_tool("witness_aggregate_rollup_batch", {"receipt_files": [red_file, rec_file]})
+    assert roll_res.get("status") == "success", roll_res

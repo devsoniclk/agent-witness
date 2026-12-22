@@ -773,12 +773,12 @@ class WitnessMCPServer:
 
     def _resolve_receipt(self, arguments: Dict[str, Any]) -> Optional[WitnessReceipt]:
         if "receipt" in arguments and isinstance(arguments["receipt"], dict):
-            return WitnessReceipt(**arguments["receipt"])
+            return WitnessReceipt.from_dict(arguments["receipt"])
         elif "receipt_file" in arguments and arguments["receipt_file"]:
             p = Path(arguments["receipt_file"])
             if p.exists():
                 data = json.loads(p.read_text(encoding="utf-8"))
-                return WitnessReceipt(**data)
+                return WitnessReceipt.from_dict(data)
         return self.last_receipt
 
     def handle_call_tool(self, tool_name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
@@ -1428,7 +1428,7 @@ class WitnessMCPServer:
                     if not p.exists():
                         return {"error": f"Receipt file not found: {fpath}"}
                     data = json.loads(p.read_text(encoding="utf-8"))
-                    receipts.append(WitnessReceipt(**data))
+                    receipts.append(WitnessReceipt.from_dict(data))
                 b_id = arguments.get("batch_id")
                 batch_rcpt, _ = RollupBatchAggregator.aggregate(
                     receipts=receipts,
