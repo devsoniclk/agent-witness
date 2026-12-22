@@ -123,3 +123,28 @@ def test_credential_receipt_binding():
     valid3, violations3 = engine.bind_receipt(tool_receipt, cred)
     assert valid3 is False
     assert any("not in authorized capability" in v for v in violations3)
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="needs time.tzset")
+@pytest.mark.parametrize("tz", ["UTC0", "LKT-5:30", "EST+5"])
+def test_expiration_date_is_read_as_utc(monkeypatch, tz):
+    import calendar
+
+    monkeypatch.setenv("TZ", tz)
+    time.tzset()
+    try:
+        engine = AgentCredentialEngine()
+        cred = engine.issue_credential(
+            agent_id="agent", agent_pubkey=AgentSigner().pubkey_hex, validity_days=1
+        )
+        expires_at = calendar.timegm(time.strptime(cred.expiration_date, "%Y-%m-%dT%H:%M:%SZ"))
+
+        before = engine.verify_credential(cred, now=expires_at - 60)
+        assert before.is_valid, before.errors
+        assert not before.is_expired
+
+        after = engine.verify_credential(cred, now=expires_at + 60)
+        assert after.is_expired
+    finally:
+        monkeypatch.undo()
+        time.tzset()
