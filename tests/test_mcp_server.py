@@ -253,3 +253,45 @@ def test_mcp_server_json_rpc_dispatch(tmp_path):
     # unknown method
     err_res = server.handle_request({"jsonrpc": "2.0", "id": 5, "method": "unknown_tool_foo"})
     assert err_res["error"]["code"] == -32601
+
+
+def test_mcp_verify_proof_checks_the_signature(tmp_path):
+    """Merkle membership alone accepts a bundle over a forger's own tree with
+    the real signature pasted in, so the tool must check the signature too."""
+    from agent_witness.models import StepType
+    from agent_witness.proof import export_proof_bundle
+    from agent_witness.receipt import WitnessEngine
+    from agent_witness.signer import AgentSigner
+
+    signer = AgentSigner()
+    engine = WitnessEngine("proof-agent", "model-x", "prompt", signer=signer)
+    forger = WitnessEngine("proof-agent", "model-x", "prompt")
+    for i in range(4):
+        engine.record_step(StepType.THOUGHT, f"step {i}")
+        forger.record_step(StepType.THOUGHT, "forged" if i == 1 else f"step {i}")
+    receipt = engine.finalize_receipt()
+    genuine = export_proof_bundle(receipt, 1).to_dict()
+    forged = export_proof_bundle(forger.finalize_receipt(), 1).to_dict()
+    forged["signature"] = receipt.signature
+
+    server = WitnessMCPServer(log_dir=str(tmp_path / ".witness_log"))
+    call = lambda args: server.handle_call_tool("witness_verify_proof", args)
+
+    res = call({"proof_bundle": genuine})
+    assert res["is_valid"] is True
+    assert "key named in the bundle" in res["note"]
+
+    res = call({"proof_bundle": forged})
+    assert res["is_valid"] is False
+    assert "signature" in res["reason"].lower()
+
+    assert call({"proof_bundle": genuine, "trusted_pubkeys": {"proof-agent": signer.pubkey_hex}})["is_valid"] is True
+    res = call({"proof_bundle": genuine, "trusted_pubkeys": {"proof-agent": AgentSigner().pubkey_hex}})
+    assert res["is_valid"] is False
+    assert "error" in call({"proof_bundle": genuine, "trusted_pubkeys": ["not", "a", "map"]})
+
+    legacy = dict(genuine)
+    del legacy["system_prompt_hash"], legacy["step_count"]
+    res = call({"proof_bundle": legacy})
+    assert res["is_valid"] is True
+    assert "only Merkle membership" in res["note"]

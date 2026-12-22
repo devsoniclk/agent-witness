@@ -237,7 +237,7 @@ Tools that take an `output_file` write only files with their own extension (`.js
 | `witness_evaluate_policy` | Audit trajectory against enterprise governance policies (max steps, banned tools, approval gates, duration limits). |
 | `witness_batch_anchor` | Aggregate multiple receipts into an Epoch Merkle Root with turnkey EVM calldata and Solana memo payloads. |
 | `witness_export_proof` | Generate an RFC 6962 selective disclosure proof bundle for a specific step index. |
-| `witness_verify_proof` | Verify a selective disclosure proof bundle against its Merkle root without disclosing other steps. |
+| `witness_verify_proof` | Verify a selective disclosure proof bundle against its Merkle root and agent signature without disclosing other steps. Pass `trusted_pubkeys` to require the agent's known key. |
 | `witness_log_append` | Append a receipt to the persistent append-only Chronological Transparency Log. |
 | `witness_log_checkpoint` | Create a signed Signed Tree Head (STH) checkpoint of the transparency log. |
 | `witness_log_verify_consistency` | Verify append-only consistency between two log tree sizes. |
