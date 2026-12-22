@@ -103,3 +103,62 @@ def test_batch_inclusion_checks_the_expected_epoch_root():
         timestamp=0.0,
     )
     assert not BatchAnchorEngine.verify_batch_inclusion(outsider, forged, epoch_root=batch.epoch_root)
+
+
+def test_batch_inclusion_checks_the_position_the_proof_claims():
+    for size in range(1, 10):
+        engine = BatchAnchorEngine(epoch_id="epoch_pos")
+        receipts = [_receipt_dict(i) for i in range(size)]
+        for r in receipts:
+            engine.add_receipt(r)
+        batch, proofs = engine.build_batch()
+        for r, proof in zip(receipts, proofs):
+            assert BatchAnchorEngine.verify_batch_inclusion(r, proof, epoch_root=batch.epoch_root)
+
+    engine = BatchAnchorEngine(epoch_id="epoch_pos")
+    receipts = [_receipt_dict(i) for i in range(5)]
+    for r in receipts:
+        engine.add_receipt(r)
+    batch, proofs = engine.build_batch()
+    genuine = proofs[2].to_dict()
+
+    def check(**changes):
+        return BatchAnchorEngine.verify_batch_inclusion(
+            receipts[2], {**genuine, **changes}, epoch_root=batch.epoch_root
+        )
+
+    assert check()
+    # The path still leads to the anchored root, but the proof misstates
+    # where the receipt sits or how many receipts the batch holds.
+    assert not check(receipt_index=0)
+    assert not check(receipt_index=4)
+    assert not check(receipt_index=7)
+    assert not check(total_receipts=1)
+    assert not check(total_receipts=100)
+    # It also names a different receipt than the one being checked.
+    assert not check(receipt_merkle_root="ff" * 32)
+    # Directions other than the ones the position implies are refused.
+    assert not check(audit_path=[{**n, "direction": "up"} if n["direction"] == "right" else n for n in genuine["audit_path"]])
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"audit_path": [{"direction": "right", "hash": "zz"}] * 3},
+        {"audit_path": [{"direction": "right"}] * 3},
+        {"audit_path": ["right"] * 3},
+        {"audit_path": None},
+        {"audit_path": 5},
+        {"receipt_index": "2"},
+        {"total_receipts": None},
+    ],
+)
+def test_malformed_batch_inclusion_proof_returns_false(changes):
+    engine = BatchAnchorEngine(epoch_id="epoch_bad")
+    receipts = [_receipt_dict(i) for i in range(5)]
+    for r in receipts:
+        engine.add_receipt(r)
+    batch, proofs = engine.build_batch()
+    proof = {**proofs[2].to_dict(), **changes}
+    assert BatchAnchorEngine.verify_batch_inclusion(receipts[2], proof) is False
+    assert BatchAnchorEngine.verify_batch_inclusion(receipts[2], proof, epoch_root=batch.epoch_root) is False

@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from .eip712 import keccak256
-from .merkle import audit_path_from_levels, build_levels, compute_parent_hash
+from .merkle import audit_path_directions, audit_path_from_levels, build_levels, compute_parent_hash
 from .models import WitnessReceipt
 from .signer import AgentSigner
 
@@ -143,19 +143,40 @@ class BatchAnchorEngine:
         a trusted EpochBatchReceipt. Without it the path is only checked
         against the root the proof carries itself, which anyone can produce
         for any receipt, so the result says nothing about a particular batch.
+
+        The audit path must have the length and sibling directions that
+        ``receipt_index`` and ``total_receipts`` imply, as build_batch makes
+        them, and ``receipt_merkle_root`` must name the receipt being checked.
+        A malformed proof returns False rather than raising.
         """
         r_dict = receipt.to_dict() if isinstance(receipt, WitnessReceipt) else receipt
         p_dict = proof.to_dict() if isinstance(proof, BatchInclusionProof) else proof
 
-        leaf_bytes = cls._compute_receipt_leaf(r_dict)
-        curr = leaf_bytes
+        try:
+            if p_dict.get("receipt_merkle_root") != r_dict.get("merkle_root", ""):
+                return False
 
-        for item in p_dict.get("audit_path", []):
-            sibling = bytes.fromhex(item["hash"])
-            if item["direction"] == "left":
-                curr = compute_parent_hash(sibling, curr)
-            else:
-                curr = compute_parent_hash(curr, sibling)
+            index = p_dict.get("receipt_index")
+            total = p_dict.get("total_receipts")
+            if type(index) is not int or type(total) is not int or not 0 <= index < total:
+                return False
+            expected_directions = audit_path_directions(index, total)
+
+            path = p_dict.get("audit_path")
+            if not isinstance(path, list) or len(path) != len(expected_directions):
+                return False
+
+            curr = cls._compute_receipt_leaf(r_dict)
+            for item, direction in zip(path, expected_directions):
+                if not isinstance(item, dict) or item.get("direction") != direction:
+                    return False
+                sibling = bytes.fromhex(item["hash"])
+                if direction == "left":
+                    curr = compute_parent_hash(sibling, curr)
+                else:
+                    curr = compute_parent_hash(curr, sibling)
+        except (KeyError, TypeError, ValueError):
+            return False
 
         if epoch_root is not None:
             return curr.hex() == epoch_root.lower().removeprefix("0x")
