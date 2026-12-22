@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import calendar
 import hashlib
 import json
 import time
@@ -244,7 +245,8 @@ class AgentCredentialEngine:
 
         # 1. Expiration check
         try:
-            exp_ts = time.mktime(time.strptime(credential.expiration_date, "%Y-%m-%dT%H:%M:%SZ"))
+            # The date is UTC ("Z"); mktime would read it as local time.
+            exp_ts = calendar.timegm(time.strptime(credential.expiration_date, "%Y-%m-%dT%H:%M:%SZ"))
             is_expired = now_ts > exp_ts
             if is_expired:
                 errors.append(f"Credential expired on {credential.expiration_date}")
