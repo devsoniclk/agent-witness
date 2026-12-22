@@ -89,3 +89,15 @@ def test_message_ids_are_keccak256_without_optional_packages():
 
     assert keccak256_hex(b"") == "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"
     assert keccak256_hex(b"abc") == "0x4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45"
+
+
+def test_layerzero_options_match_options_builder_encoding(sample_receipt):
+    # OptionsBuilder.newOptions().addExecutorLzReceiveOption(200000, 0) yields
+    # type 3, worker id 1, option length 17, option type 1, then a uint128 gas.
+    payload = CrossChainAttestationDispatcher.prepare_layerzero_v2(
+        receipt=sample_receipt,
+        dst_chain="ethereum",
+        receiver_address="0x" + "2" * 40,
+        gas_limit=200000,
+    )
+    assert payload.options_hex == "0x00030100110100000000000000000000000000030d40"

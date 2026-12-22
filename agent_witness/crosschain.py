@@ -190,8 +190,11 @@ class CrossChainAttestationDispatcher:
         payload_bytes = cls.encode_attestation_bytes(receipt)
         payload_hex = "0x" + payload_bytes.hex()
 
-        # LZ Options Type 3: [0x0003] + [Type 1 (lzReceive)] + [gasLimit (16 bytes / uint128)]
-        options_bytes = bytes.fromhex("000301") + struct.pack(">Q", gas_limit).rjust(16, b"\x00")
+        # LZ Options Type 3, as built by OptionsBuilder.addExecutorLzReceiveOption:
+        # [uint16 type 3] + [uint8 executor worker id 1] + [uint16 option length 17]
+        # + [uint8 option type 1 (lzReceive)] + [uint128 gasLimit]
+        lz_receive_option = struct.pack(">B", 1) + gas_limit.to_bytes(16, "big")
+        options_bytes = struct.pack(">HBH", 3, 1, len(lz_receive_option)) + lz_receive_option
         options_hex = "0x" + options_bytes.hex()
 
         # Compute deterministic message GUID: keccak256(src_eid || dst_eid || receiver || payload)
