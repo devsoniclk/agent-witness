@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 from .models import DeliberationStep, WitnessReceipt
+from .signer import verify_signature
 
 
 def compute_blinded_hash(value: Union[int, float, str], salt: str, value_type: str = "auto") -> str:
@@ -41,6 +42,10 @@ class BlindedReceipt:
     agent_id: str
     agent_pubkey: str
     signature: str
+    # The rest of what the agent signed, so the signature can be checked.
+    model_id: str = ""
+    system_prompt_hash: str = ""
+    step_count: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -52,6 +57,9 @@ class BlindedReceipt:
             "agent_id": self.agent_id,
             "agent_pubkey": self.agent_pubkey,
             "signature": self.signature,
+            "model_id": self.model_id,
+            "system_prompt_hash": self.system_prompt_hash,
+            "step_count": self.step_count,
         }
 
 
@@ -171,13 +179,29 @@ class BlindedAttestationEngine:
             agent_id=receipt.agent_id,
             agent_pubkey=receipt.agent_pubkey,
             signature=receipt.signature,
+            model_id=receipt.model_id,
+            system_prompt_hash=receipt.system_prompt_hash,
+            step_count=receipt.step_count,
         )
         return blinded_receipt, private_salts
 
     @classmethod
     def verify_blinded_receipt(cls, blinded: BlindedReceipt) -> bool:
-        """Verifies structural validity and all attached range proofs."""
+        """Verifies the agent's signature over the receipt root and all attached range proofs.
+
+        The signature is checked against ``agent_pubkey`` and covers the same
+        fields as the original receipt's, so a blinded receipt made before
+        model_id, system_prompt_hash and step_count were carried fails.
+        """
         if not blinded.merkle_root or not blinded.signature or not blinded.agent_pubkey:
+            return False
+        if blinded.step_count != len(blinded.blinded_steps):
+            return False
+        payload = (
+            f"{blinded.agent_id}:{blinded.model_id}:{blinded.system_prompt_hash}:"
+            f"{blinded.merkle_root}:{blinded.step_count}"
+        ).encode("utf-8")
+        if not verify_signature(blinded.agent_pubkey, payload, blinded.signature):
             return False
         for rp in blinded.range_proofs.values():
             if not cls.verify_range_proof(rp):

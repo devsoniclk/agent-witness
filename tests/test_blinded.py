@@ -78,3 +78,46 @@ def test_blind_witness_receipt():
 
     # Blinded receipt structure verifies
     assert BlindedAttestationEngine.verify_blinded_receipt(blinded)
+
+
+def _blinded_trade_receipt():
+    engine = WitnessEngine(agent_id="trading_agent", model_id="m-1", system_prompt="p", signer=AgentSigner())
+    engine.record_step(StepType.THOUGHT, "Sizing the trade")
+    engine.record_step(StepType.DECISION, {"action": "swap", "trade_amount_usd": 1500.0})
+    receipt = engine.finalize()
+    blinded, _ = BlindedAttestationEngine.blind_receipt(
+        receipt, sensitive_keys=["trade_amount_usd"], range_rules={"trade_amount_usd": (500.0, 5000.0)}
+    )
+    return receipt, blinded
+
+
+def test_blinded_receipt_carries_the_signed_fields():
+    receipt, blinded = _blinded_trade_receipt()
+    d = blinded.to_dict()
+    assert d["model_id"] == receipt.model_id
+    assert d["system_prompt_hash"] == receipt.system_prompt_hash
+    assert d["step_count"] == receipt.step_count == 2
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("signature", "00" * 64),
+        ("merkle_root", "ab" * 32),
+        ("model_id", "other-model"),
+        ("system_prompt_hash", "cd" * 32),
+        ("agent_id", "someone_else"),
+        ("agent_pubkey", AgentSigner().pubkey_hex),
+    ],
+)
+def test_blinded_receipt_verification_checks_the_signature(field, value):
+    _, blinded = _blinded_trade_receipt()
+    assert BlindedAttestationEngine.verify_blinded_receipt(blinded)
+    setattr(blinded, field, value)
+    assert not BlindedAttestationEngine.verify_blinded_receipt(blinded)
+
+
+def test_blinded_receipt_with_a_dropped_step_fails():
+    _, blinded = _blinded_trade_receipt()
+    blinded.blinded_steps.pop()
+    assert not BlindedAttestationEngine.verify_blinded_receipt(blinded)
