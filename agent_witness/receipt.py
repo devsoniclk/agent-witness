@@ -3,7 +3,7 @@ import json
 import time
 from typing import Any, Dict, List, Optional
 from .merkle import MerkleTree, compute_leaf_hash, verify_merkle_proof
-from .models import DeliberationStep, MerkleProof, StepType, WitnessReceipt
+from .models import DeliberationStep, MerkleProof, StepType, WitnessReceipt, to_json_value
 from .signer import AgentSigner, verify_signature
 
 
@@ -39,10 +39,12 @@ class WitnessEngine:
         meta = dict(metadata or {})
         meta.update(kwargs)
         if isinstance(content, dict):
+            content = to_json_value(content)
             meta.update(content)
             content_str = json.dumps(content, sort_keys=True)
         else:
             content_str = str(content)
+        meta = to_json_value(meta)
 
         step = DeliberationStep(
             step_type=step_type,
