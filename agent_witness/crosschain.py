@@ -32,7 +32,7 @@ LZ_ENDPOINT_IDS: Dict[str, int] = {
 # Chainlink CCIP Chain Selectors
 CCIP_CHAIN_SELECTORS: Dict[str, str] = {
     "ethereum": "5009297550715157269",
-    "arbitrum": "3478487238524512106",
+    "arbitrum": "4949039107694359620",
     "optimism": "3734403246176062136",
     "polygon": "4051577828743386545",
     "base": "15971525489660198786",
