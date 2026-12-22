@@ -202,3 +202,20 @@ def test_empty_log_root_is_rfc6962_empty_hash():
     import hashlib
 
     assert TransparencyLog().get_root() == hashlib.sha256(b"").hexdigest()
+
+
+def test_inclusion_proof_rejects_tree_size_beyond_the_log():
+    log = TransparencyLog()
+    for i in range(3):
+        log.append_receipt(_create_dummy_receipt(f"agent-{i}", f"action_{i}"))
+
+    with pytest.raises(ValueError, match="Invalid tree_size 5"):
+        log.get_inclusion_proof(0, tree_size=5)
+    with pytest.raises(ValueError, match="Invalid tree_size -1"):
+        log.get_inclusion_proof(0, tree_size=-1)
+
+    # Sizes up to the current size still produce verifiable proofs.
+    for size in range(1, 4):
+        proof = log.get_inclusion_proof(0, tree_size=size)
+        assert proof.log_root == log.get_root(size)
+        assert TransparencyLog.verify_inclusion_proof(proof) is True
