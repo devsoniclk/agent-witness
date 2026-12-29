@@ -245,10 +245,14 @@ class TransparencyLog:
             return False
         try:
             r = bytes.fromhex(proof.entry_hash)
+            if len(r) != 32:
+                return False
             for step in proof.audit_path:
                 if sn == 0:
                     return False
                 p = bytes.fromhex(step["hash"])
+                if len(p) != 32:
+                    return False
                 if fn & 1 or fn == sn:
                     if step.get("direction", "left") != "left":
                         return False
@@ -266,7 +270,7 @@ class TransparencyLog:
             expected_root = bytes.fromhex(proof.log_root)
         except (ValueError, KeyError, TypeError, AttributeError):
             return False
-        return sn == 0 and hmac.compare_digest(r, expected_root)
+        return sn == 0 and len(expected_root) == 32 and hmac.compare_digest(r, expected_root)
 
     @staticmethod
     def verify_consistency_proof(proof: ConsistencyProof) -> Tuple[bool, str]:
@@ -284,6 +288,9 @@ class TransparencyLog:
             path = [bytes.fromhex(h) for h in proof.proof_hashes]
         except (ValueError, TypeError, AttributeError):
             return False, "Malformed hex in consistency proof."
+
+        if len(old_root) != 32 or len(new_root) != 32 or any(len(h) != 32 for h in path):
+            return False, "Consistency proof hashes must be 32 bytes."
 
         if first == second:
             if path:
