@@ -293,6 +293,8 @@ class TransparencyLog:
             return False, "Consistency proof hashes must be 32 bytes."
 
         if first == second:
+            if first == 0 and not hmac.compare_digest(old_root, _EMPTY_TREE_HASH):
+                return False, "old_root is not the empty-tree hash for old_size 0."
             if path:
                 return False, "Proof for identical tree sizes must be empty."
             if not hmac.compare_digest(old_root, new_root):

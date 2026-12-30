@@ -32,3 +32,13 @@ class LogHashLengthTests(unittest.TestCase):
         empty = hashlib.sha256(b"").hexdigest()
         proof = ConsistencyProof(0, 1, empty, "aa", [])
         self.assertFalse(TransparencyLog.verify_consistency_proof(proof)[0])
+
+    def test_identical_empty_trees_require_the_canonical_root(self):
+        empty = hashlib.sha256(b"").hexdigest()
+        arbitrary = hashlib.sha256(b"not empty").hexdigest()
+        self.assertFalse(TransparencyLog.verify_consistency_proof(
+            ConsistencyProof(0, 0, arbitrary, arbitrary, [])
+        )[0])
+        self.assertTrue(TransparencyLog.verify_consistency_proof(
+            ConsistencyProof(0, 0, empty, empty, [])
+        )[0])
