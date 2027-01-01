@@ -239,6 +239,8 @@ class TransparencyLog:
         The sibling order is derived from log_index and tree_size, so a proof cannot
         claim a different position for the entry than the one it was issued for.
         """
+        if type(proof.log_index) is not int or type(proof.tree_size) is not int:
+            return False
         fn = proof.log_index
         sn = proof.tree_size - 1
         if fn < 0 or fn > sn:
@@ -279,6 +281,8 @@ class TransparencyLog:
         tree with root new_root (size new_size), per RFC 9162 section 2.1.4.2.
         """
         first, second = proof.old_size, proof.new_size
+        if type(first) is not int or type(second) is not int:
+            return False, "Consistency proof sizes must be integers."
         if first < 0 or first > second:
             return False, f"Invalid sizes: old_size {first} > new_size {second}"
 

@@ -42,3 +42,19 @@ class LogHashLengthTests(unittest.TestCase):
         self.assertTrue(TransparencyLog.verify_consistency_proof(
             ConsistencyProof(0, 0, empty, empty, [])
         )[0])
+
+    def test_inclusion_rejects_non_integer_positions(self):
+        digest = hashlib.sha256(b"fixture").hexdigest()
+        for index, size in ((False, 1), (0, True), (0.0, 1), (0, 1.0), ("0", 1), (0, "1"), (None, 1)):
+            with self.subTest(index=index, size=size):
+                self.assertFalse(TransparencyLog.verify_inclusion_proof(
+                    LogInclusionProof(index, digest, size, digest, [])
+                ))
+
+    def test_consistency_rejects_non_integer_sizes(self):
+        digest = hashlib.sha256(b"fixture").hexdigest()
+        for first, second in ((True, 1), (1, True), (1.0, 1), (1, 1.0), ("1", 1), (1, None)):
+            with self.subTest(first=first, second=second):
+                self.assertFalse(TransparencyLog.verify_consistency_proof(
+                    ConsistencyProof(first, second, digest, digest, [])
+                )[0])
