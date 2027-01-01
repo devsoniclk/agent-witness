@@ -352,6 +352,11 @@ class TransparencyLog:
 
     @staticmethod
     def verify_checkpoint(checkpoint: LogCheckpoint, signer: AgentSigner) -> bool:
-        """Verifies the cryptographic signature of a log checkpoint."""
+        """Verifies a checkpoint against the specified signer and declared identity."""
+        if (
+            not isinstance(checkpoint.signer_pubkey, str)
+            or checkpoint.signer_pubkey.lower() != signer.pubkey_hex.lower()
+        ):
+            return False
         payload = f"{checkpoint.tree_size}:{checkpoint.log_root}:{int(checkpoint.timestamp)}".encode("utf-8")
         return signer.verify(payload, checkpoint.signature)
