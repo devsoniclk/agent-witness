@@ -124,3 +124,12 @@ def test_empty_registry_file_loads_as_empty(tmp_path):
     reg_file.write_text("")
     reg = RevocationRegistry(storage_path=reg_file)
     assert reg.list_entries() == []
+
+
+@pytest.mark.parametrize("content", ["{}", '{"entries": {}}', '{"entries": null}', '{"entries": ""}'])
+def test_nonempty_registry_requires_an_entries_list(tmp_path, content):
+    reg_file = tmp_path / "revocations.json"
+    reg_file.write_text(content)
+    with pytest.raises(ValueError, match="could not be read"):
+        RevocationRegistry(storage_path=reg_file)
+    assert reg_file.read_text() == content

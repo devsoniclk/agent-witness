@@ -106,7 +106,12 @@ class RevocationRegistry:
             if not text.strip():
                 return  # a newly created, empty file
             data = json.loads(text)
-            entries = [RevocationEntry.from_dict(item) for item in data.get("entries", [])]
+            # A non-empty file must have the shape written by _save().
+            # Treating a missing or malformed entries collection as an empty
+            # registry can silently lose revocations.
+            if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+                raise ValueError("expected an entries list")
+            entries = [RevocationEntry.from_dict(item) for item in data["entries"]]
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
             raise ValueError(f"Revocation registry {self.storage_path} could not be read: {e}") from e
         for entry in entries:
